@@ -441,13 +441,18 @@ class PerformanceManagerImpl(
          */
         fun createChildIfNeeded(mainPerformanceManager: PerformanceManager?, start: Boolean): PerformanceManagerImpl? {
             return if (mainPerformanceManager != null) {
-                PerformanceManagerImpl(mainPerformanceManager.targetPlatform, mainPerformanceManager.presentableName + " (Child)").also {
+                PerformanceManagerImpl(
+                    mainPerformanceManager.targetPlatform,
+                    mainPerformanceManager.presentableName + " (Child)",
+                    mainPerformanceManager.clock,
+                ).also {
                     if (!start) {
                         // Currently, the perf manager is implemented in a way to start the initial measurement immediately after creating.
                         // If we don't need to measure the initial phase, the only thing we can do is to stop it immediately.
                         it.notifyPhaseFinished(PhaseType.Initialization)
                     }
                     it.compilerType = mainPerformanceManager.compilerType
+                    it.detailedPerf = mainPerformanceManager.detailedPerf
                 }
             } else {
                 null

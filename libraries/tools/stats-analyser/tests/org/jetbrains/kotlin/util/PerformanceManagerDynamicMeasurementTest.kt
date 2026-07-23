@@ -141,4 +141,25 @@ class PerformanceManagerDynamicMeasurementTest {
         assertEquals(300L, stats.single { it.name == "L" }.time.nanos, "wall delta recorded via finally even when block throws")
         assertEquals(5L, stats.single { it.name == "M" }.time.nanos, "start state reset after a throwing measurement")
     }
+
+    @Test
+    fun childManagerInheritsDetailedPerf() {
+        val parent = manager(FakePerfClock()).apply { detailedPerf = true }
+        val childNotStarted = PerformanceManagerImpl.createChildIfNeeded(parent, start = false)!!
+        val childStarted = PerformanceManagerImpl.createChildIfNeeded(parent, start = true)!!
+        assertTrue(childNotStarted.detailedPerf, "child (start=false) must inherit detailedPerf")
+        assertTrue(childStarted.detailedPerf, "child (start=true, the Native codegen path) must inherit detailedPerf")
+    }
+
+    @Test
+    fun childDynamicStatsSurviveMergeIntoParent() {
+        val clock = FakePerfClock()
+        val parent = manager(clock).apply { detailedPerf = true }
+        val child = PerformanceManagerImpl.createChildIfNeeded(parent, start = false)!!
+        clock.wall = 100
+        child.tryMeasureDynamicPhaseTime("BackendPhase", PhaseType.Backend) { clock.wall = 350 }
+        parent.addOtherUnitStats(child.unitStats)
+        val stats = parent.unitStats.dynamicStats.orEmpty().single { it.name == "BackendPhase" }
+        assertEquals(250L, stats.time.nanos, "child dynamic row survives the merge into the parent")
+    }
 }
