@@ -19,15 +19,14 @@ fun Project.removePrePushHookIfExists() {
 fun Project.getGitDirectory(): File {
     val dotGitFile = File(projectDir, ".git")
 
-    return if (dotGitFile.isFile) {
-        val workTreeLink = dotGitFile.readLines().single { it.startsWith("gitdir: ") }
-        val mainRepoPath = workTreeLink
-            .substringAfter("gitdir: ", "")
-            .substringBefore("/.git/worktrees/", "")
-            .also { require(it.isNotEmpty()) }
+    if (!dotGitFile.isFile) return dotGitFile
 
-        File(mainRepoPath, ".git").also { require(it.isDirectory) }
-    } else {
-        dotGitFile
-    }
+    // `.git` is a file when this checkout is a linked worktree or a submodule. Its `gitdir:` line points at the
+    // real git dir: `.../.git/worktrees/<name>` for a worktree (hooks are shared in the main `.git`) or
+    // `.../.git/modules/<name>` for a submodule (that dir has its own `hooks`).
+    val gitDirLink = dotGitFile.readLines().single { it.startsWith("gitdir: ") }.substringAfter("gitdir: ")
+    val gitDir = File(gitDirLink).let { if (it.isAbsolute) it else File(projectDir, gitDirLink).canonicalFile }
+
+    val worktreesMarker = gitDir.path.indexOf("/.git/worktrees/")
+    return if (worktreesMarker != -1) File(gitDir.path.substring(0, worktreesMarker), ".git") else gitDir
 }
