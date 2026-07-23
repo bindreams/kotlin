@@ -64,11 +64,19 @@ abstract class DeclarationTable<GDT : GlobalDeclarationTable>(val globalDeclarat
         signatureByDeclaration(declaration, compatibleMode, recordInSignatureClashDetector = false)
     }
 
+    // Valid: table lifetime ⊆ serialization/FO-linking window; declarations are not
+    // mutated there (TopLevelPhases.kt call order).
+    private val exportedCacheCompatible = HashMap<IrDeclaration, Boolean>()
+    private val exportedCacheNonCompatible = HashMap<IrDeclaration, Boolean>()
+
     fun <R> inFile(file: IrFile?, block: () -> R): R =
         globalDeclarationTable.publicIdSignatureComputer.inFile(file?.symbol, block)
 
     private fun IrDeclaration.shouldHaveLocalSignature(compatibleMode: Boolean): Boolean {
-        return with(mangler) { !this@shouldHaveLocalSignature.isExported(compatibleMode) }
+        val cache = if (compatibleMode) exportedCacheCompatible else exportedCacheNonCompatible
+        return !cache.getOrPut(this) {
+            with(mangler) { this@shouldHaveLocalSignature.isExported(compatibleMode) }
+        }
     }
 
     protected open fun tryComputeBackendSpecificSignature(declaration: IrDeclaration): IdSignature? = null
@@ -85,8 +93,10 @@ abstract class DeclarationTable<GDT : GlobalDeclarationTable>(val globalDeclarat
     fun signatureByReturnableBlock(returnableBlock: IrReturnableBlock): IdSignature =
         table.getOrPut(returnableBlock) { fileLocalIdSignatureComputer.generateScopeLocalSignature() }
 
-    fun clear() {
+    open fun clear() {
         table.clear()
+        exportedCacheCompatible.clear()
+        exportedCacheNonCompatible.clear()
         globalDeclarationTable.clear()
     }
 

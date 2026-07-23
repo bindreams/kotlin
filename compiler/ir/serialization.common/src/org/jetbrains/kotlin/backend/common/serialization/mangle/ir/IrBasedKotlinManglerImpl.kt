@@ -13,10 +13,17 @@ import org.jetbrains.kotlin.ir.util.KotlinMangler
 
 abstract class IrBasedKotlinManglerImpl : AbstractKotlinMangler<IrDeclaration>(), KotlinMangler.IrMangler {
 
+    // Valid: manglers are singleton `object`s and `getExportChecker` is stateless (delegates to
+    // declaration state only, see IrExportCheckerVisitor); `by lazy` defers the virtual call past
+    // object construction, so there is no subclass-init-order hazard.
+    private val compatibleModeExportChecker by lazy { getExportChecker(compatibleMode = true) }
+    private val nonCompatibleModeExportChecker by lazy { getExportChecker(compatibleMode = false) }
+
     override fun IrDeclaration.mangleString(compatibleMode: Boolean): String = getMangleComputer(MangleMode.FULL, compatibleMode).computeMangle(this)
 
     override fun IrDeclaration.signatureString(compatibleMode: Boolean): String = getMangleComputer(MangleMode.SIGNATURE, compatibleMode).computeMangle(this)
 
     override fun IrDeclaration.isExported(compatibleMode: Boolean): Boolean =
-        getExportChecker(compatibleMode).check(this, SpecialDeclarationType.REGULAR)
+        (if (compatibleMode) compatibleModeExportChecker else nonCompatibleModeExportChecker)
+            .check(this, SpecialDeclarationType.REGULAR)
 }

@@ -25,9 +25,18 @@ class KonanGlobalDeclarationTable(
 class KonanDeclarationTable(globalTable: KonanGlobalDeclarationTable) : DeclarationTable<KonanGlobalDeclarationTable>(globalTable) {
     private val signatureIdComposer = DescToIrIdSignatureComputer(KonanIdSignaturer(KonanManglerDesc))
 
+    // Valid: table lifetime ⊆ serialization/FO-linking window; declarations are not
+    // mutated there (TopLevelPhases.kt call order).
+    private val isFromCInteropLibraryCache = HashMap<IrDeclaration, Boolean>()
+
     // TODO: We should get rid of this extension point in favor of proper support in IR-based mangler.
     override fun tryComputeBackendSpecificSignature(declaration: IrDeclaration): IdSignature? =
-            if (declaration.isFromCInteropLibrary()) {
+            if (isFromCInteropLibraryCache.getOrPut(declaration) { declaration.isFromCInteropLibrary() }) {
                 signatureIdComposer.computeSignature(declaration)
             } else null
+
+    override fun clear() {
+        super.clear()
+        isFromCInteropLibraryCache.clear()
+    }
 }
