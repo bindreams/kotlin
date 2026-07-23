@@ -276,15 +276,30 @@ sealed class IdSignature {
     ) : IdSignature() {
         override val isPubliclyVisible: Boolean get() = true
 
+        // Caching discipline: a cache field is only justified for values with
+        // demonstrated REPEAT access per instance — for single-shot access a plain
+        // computed getter beats an unconditional field on every instance. Evidence from
+        // Step 1's call-site survey: topLevelSignature() (3+ calls per public symbol
+        // lookup) is repeat-accessed; shortName/firstNameSegment/nameSegments call
+        // sites are effectively single-shot per instance → plain getters, no fields.
+        //
+        // packageFqNameObject stays an EAGER val, exactly as before: the original
+        // publishes one FqName identity per signature instance; a lazy cache could
+        // hand racing first-callers distinct (equal) instances, and FqName's
+        // identity-usage surface — unlike IdSignature's — has not been surveyed.
+        // Cost is unchanged from the original code.
         private val packageFqNameObject = FqName(packageFqName)
 
         override fun packageFqName(): FqName = packageFqNameObject
 
-        val shortName: String = declarationFqName.substringAfterLast('.')
+        val shortName: String
+            get() = declarationFqName.substringAfterLast('.')
 
-        val firstNameSegment: String = declarationFqName.substringBefore('.')
+        val firstNameSegment: String
+            get() = declarationFqName.substringBefore('.')
 
-        val nameSegments: List<String> = declarationFqName.split('.')
+        val nameSegments: List<String>
+            get() = declarationFqName.split('.')
 
         private fun adaptMask(old: Long): Long =
             old xor Flags.entries.fold(0L) { a, f ->
@@ -292,19 +307,30 @@ sealed class IdSignature {
                 else a
             }
 
-        override fun topLevelSignature(): IdSignature {
+        @Volatile
+        private var topLevelSignatureField: IdSignature? = null
+
+        override fun topLevelSignature(): IdSignature =
+            topLevelSignatureField ?: computeTopLevelSignature().also { topLevelSignatureField = it }
+
+        private fun computeTopLevelSignature(): IdSignature {
             if (declarationFqName.isEmpty()) {
+                // assert (not check), deliberately: upgrading would turn a today-silent
+                // invariant violation into a new crash — out of scope for a
+                // behavior-preserving change. The cache stores exactly what the
+                // uncached path returned for the same instance.
                 assert(id == null)
                 // package signature
                 return this
             }
 
             val adaptedMask = adaptMask(mask)
-            if (nameSegments.size == 1 && mask == adaptedMask) return this
+            val firstDot = declarationFqName.indexOf('.')
+            if (firstDot < 0 && mask == adaptedMask) return this
 
             return CommonSignature(
                 packageFqName = packageFqName,
-                declarationFqName = nameSegments.first(),
+                declarationFqName = if (firstDot < 0) declarationFqName else declarationFqName.substring(0, firstDot),
                 id = null,
                 mask = adaptedMask,
                 description = null
