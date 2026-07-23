@@ -249,12 +249,20 @@ abstract class PropertyAccessorSignatureEquivalenceTest {
             val table = HashMap<IrDeclaration, IdSignature>()
             val seeded = PublicIdSignatureComputer(irMangler, cachedSignatureLookup = table::get)
             table[fixture.property] = seeded.inFile(fixture.file.symbol) { seeded.computeSignature(fixture.property) }
-            assertEquals(expectedProperty, table[fixture.property], fixture.name)
-            assertEquals(expectedGetter, seeded.inFile(fixture.file.symbol) { seeded.computeSignature(fixture.getter) }, fixture.name)
+            val actualProperty = table[fixture.property]!!
+            val actualGetter = seeded.inFile(fixture.file.symbol) { seeded.computeSignature(fixture.getter) }
+            assertEquals(expectedProperty, actualProperty, fixture.name)
+            assertDescriptionsEqual(expectedProperty, actualProperty, fixture.name)
+            assertEquals(expectedGetter, actualGetter, fixture.name)
+            assertDescriptionsEqual(expectedGetter, actualGetter, fixture.name)
             fixture.setter?.let { setter ->
-                assertEquals(expectedSetter, seeded.inFile(fixture.file.symbol) { seeded.computeSignature(setter) }, fixture.name)
+                val actualSetter = seeded.inFile(fixture.file.symbol) { seeded.computeSignature(setter) }
+                assertEquals(expectedSetter, actualSetter, fixture.name)
+                assertDescriptionsEqual(expectedSetter!!, actualSetter, fixture.name)
             }
-            assertEquals(expectedField, seeded.inFile(fixture.file.symbol) { seeded.computeSignature(fixture.field) }, fixture.name)
+            val actualField = seeded.inFile(fixture.file.symbol) { seeded.computeSignature(fixture.field) }
+            assertEquals(expectedField, actualField, fixture.name)
+            assertDescriptionsEqual(expectedField, actualField, fixture.name)
         }
     }
 
@@ -271,6 +279,27 @@ abstract class PropertyAccessorSignatureEquivalenceTest {
             full.packageFqName, full.declarationFqName, full.id, full.mask, description = null)
         val table = mapOf<IrDeclaration, IdSignature>(fixture.property to stripped)
         val seeded = PublicIdSignatureComputer(irMangler, cachedSignatureLookup = table::get)
-        assertEquals(expectedGetter, seeded.computeSignature(fixture.getter)) // byte-identical via fallback
+        val actualGetter = seeded.computeSignature(fixture.getter)
+        assertEquals(expectedGetter, actualGetter) // byte-identical via fallback
+        assertDescriptionsEqual(expectedGetter, actualGetter, fixture.name)
+    }
+
+    // Recursively collects every description embedded in `this` — a CommonSignature's own
+    // description, and (via CompositeSignature/AccessorSignature) every description nested inside
+    // it, e.g. the propertySignature embedded in an AccessorSignature, or the property's
+    // CommonSignature embedded in a backing field's CompositeSignature, or both layers for the
+    // CompositeSignature(FileSignature, AccessorSignature(...)) shape a top-level-private accessor
+    // produces. Needed because CommonSignature.equals ignores description entirely, and
+    // AccessorSignature.equals compares only its own accessorSignature — never propertySignature —
+    // so plain assertEquals on the signatures is blind to a description regression at any depth.
+    private fun IdSignature.collectDescriptions(): List<String?> = when (this) {
+        is IdSignature.CommonSignature -> listOf(description)
+        is IdSignature.CompositeSignature -> container.collectDescriptions() + inner.collectDescriptions()
+        is IdSignature.AccessorSignature -> propertySignature.collectDescriptions() + accessorSignature.collectDescriptions()
+        else -> emptyList()
+    }
+
+    private fun assertDescriptionsEqual(expected: IdSignature, actual: IdSignature, message: String) {
+        assertEquals(expected.collectDescriptions(), actual.collectDescriptions(), message)
     }
 }
