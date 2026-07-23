@@ -8,3 +8,4 @@ reportPerfK2
 $STDLIB_WASM_JS$
 -Xreport-perf=true
 -Xklib-ir-inliner=full
+-Xdetailed-perf=true
