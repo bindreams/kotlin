@@ -35,6 +35,7 @@ dependencies {
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(testFixtures(project(":compiler:tests-common-new")))
     testImplementation(testFixtures(project(":compiler:ir.serialization.common")))
+    testImplementation(testFixtures(project(":compiler:ir.tree")))
 }
 
 optInToUnsafeDuringIrConstructionAPI()

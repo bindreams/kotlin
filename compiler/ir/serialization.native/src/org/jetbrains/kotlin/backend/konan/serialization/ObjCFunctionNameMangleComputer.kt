@@ -41,6 +41,12 @@ abstract class ObjCFunctionNameMangleComputer<ValueParameter : Any> : PlatformSp
 
     abstract fun getValueParameterName(valueParameter: ValueParameter): Name
 
+    // Function-invariant: the computer instance is confined to a single mangle call (see the equivalence
+    // proof in ir/serialization.native's NativeIrManglerEquivalenceTest / task-4-report.md), so caching this
+    // decision across the N calls to computePlatformSpecificValueParameterPrefix per mangled function is safe
+    // without @Volatile or other synchronization.
+    private var valueParameterPrefixEnabled: Boolean? = null
+
     final override fun computePlatformSpecificFunctionName(): String? {
         val objcMethodInfo = getObjCMethodInfo() ?: return null
         return buildString {
@@ -59,12 +65,12 @@ abstract class ObjCFunctionNameMangleComputer<ValueParameter : Any> : PlatformSp
         }
     }
 
-    final override fun computePlatformSpecificValueParameterPrefix(valueParameter: ValueParameter): String =
-        if (hasObjCMethodAnnotation() || hasObjCFactoryAnnotation() || isObjCClassMethod()) {
-            "${getValueParameterName(valueParameter)}:"
-        } else {
-            ""
-        }
+    final override fun computePlatformSpecificValueParameterPrefix(valueParameter: ValueParameter): String {
+        val enabled = valueParameterPrefixEnabled
+            ?: (hasObjCMethodAnnotation() || hasObjCFactoryAnnotation() || isObjCClassMethod())
+                .also { valueParameterPrefixEnabled = it }
+        return if (enabled) "${getValueParameterName(valueParameter)}:" else ""
+    }
 }
 
 @ObsoleteDescriptorBasedAPI

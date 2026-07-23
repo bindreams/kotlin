@@ -153,21 +153,24 @@ abstract class BaseKotlinMangleComputer<Declaration, Type, TypeParameter, ValueP
 
         builder.appendName(MangleConstant.FUNCTION_NAME_PREFIX)
 
-        makePlatformSpecificFunctionNameMangleComputer(this).computePlatformSpecificFunctionName()?.let {
+        val platformNameComputer = makePlatformSpecificFunctionNameMangleComputer(this)
+
+        platformNameComputer.computePlatformSpecificFunctionName()?.let {
             builder.append(it)
             return
         }
 
         builder.append(name.asString())
 
-        mangleSignature(isConstructor, isStatic, container, session)
+        mangleSignature(isConstructor, isStatic, container, session, platformNameComputer)
     }
 
     private fun FunctionDeclaration.mangleSignature(
         isConstructor: Boolean,
         isStatic: Boolean,
         typeParameterContainer: Declaration,
-        session: Session
+        session: Session,
+        platformNameComputer: PlatformSpecificFunctionNameMangleComputer<ValueParameter>,
     ) {
         if (!mode.signature) return
 
@@ -197,10 +200,7 @@ abstract class BaseKotlinMangleComputer<Declaration, Type, TypeParameter, ValueP
         }
 
         getRegularParameters(this).collectForMangler(builder, MangleConstant.VALUE_PARAMETERS) {
-            appendSignature(
-                makePlatformSpecificFunctionNameMangleComputer(this@mangleSignature)
-                    .computePlatformSpecificValueParameterPrefix(it)
-            )
+            appendSignature(platformNameComputer.computePlatformSpecificValueParameterPrefix(it))
             mangleValueParameter(this, it, session)
         }
 
