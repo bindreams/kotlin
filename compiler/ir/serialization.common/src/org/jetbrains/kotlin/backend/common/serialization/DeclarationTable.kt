@@ -19,10 +19,10 @@ import org.jetbrains.kotlin.ir.util.KotlinMangler.IrMangler
 import org.jetbrains.kotlin.ir.util.render
 
 open class GlobalDeclarationTable(val mangler: IrMangler) {
-    val publicIdSignatureComputer = PublicIdSignatureComputer(mangler)
-    internal val clashDetector = IdSignatureClashDetector()
-
     protected val table: MutableMap<IrDeclaration, IdSignature> = Object2ObjectOpenHashMap()
+
+    val publicIdSignatureComputer = PublicIdSignatureComputer(mangler, cachedSignatureLookup = { table[it] })
+    internal val clashDetector = IdSignatureClashDetector()
 
     protected fun loadKnownBuiltins(builtIns: IrBuiltIns) {
         builtIns.knownBuiltins.forEach {

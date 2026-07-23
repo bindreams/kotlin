@@ -22,6 +22,7 @@ import org.jetbrains.kotlin.ir.visitors.acceptVoid
 class PublicIdSignatureComputer(
     val mangler: KotlinMangler.IrMangler,
     markAllAsCInterop: Boolean = false,
+    private val cachedSignatureLookup: ((IrDeclaration) -> IdSignature?)? = null,
 ) : IdSignatureComputer {
     private val publicSignatureBuilder = PublicIdSigBuilder(markAllAsCInterop)
 
@@ -94,7 +95,25 @@ class PublicIdSignatureComputer(
             override fun visitSimpleFunction(declaration: IrSimpleFunction) {
                 val property = declaration.correspondingPropertySymbol
                 if (property != null) {
-                    property.owner.acceptVoid(this)
+                    // Seed builder state from the cached property signature instead of
+                    // re-mangling the property (which visitProperty would do). Seeding is
+                    // valid ONLY for a plain CommonSignature carrying both id and
+                    // description: composite/local/file-private signatures AND
+                    // description-stripped (deserialized) signatures fall back to the
+                    // full visit — seeding those would change observable output
+                    // (description lands in klib dump-signatures).
+                    val cached = cachedSignatureLookup?.invoke(property.owner) as? IdSignature.CommonSignature
+                    val cachedId = cached?.id
+                    val cachedDescription = cached?.description
+                    if (cached != null && cachedId != null && cachedDescription != null) {
+                        packageFqn = cached.packageFqName()
+                        classFqnSegments.clear()
+                        classFqnSegments.addAll(cached.nameSegments)
+                        setHashIdAndDescription(cachedId, cachedDescription, isPropertyAccessor = false)
+                        mask = cached.mask
+                    } else {
+                        property.owner.acceptVoid(this)
+                    }
                     if (container != null) {
                         createContainer()
                     }
@@ -164,8 +183,19 @@ class PublicIdSignatureComputer(
                 val prop = declaration.correspondingPropertySymbol?.owner
 
                 if (prop != null) {
-                    // backing field
-                    prop.acceptVoid(this)
+                    // backing field — same seed/guard/fallback as visitSimpleFunction's accessor path above.
+                    val cached = cachedSignatureLookup?.invoke(prop) as? IdSignature.CommonSignature
+                    val cachedId = cached?.id
+                    val cachedDescription = cached?.description
+                    if (cached != null && cachedId != null && cachedDescription != null) {
+                        packageFqn = cached.packageFqName()
+                        classFqnSegments.clear()
+                        classFqnSegments.addAll(cached.nameSegments)
+                        setHashIdAndDescription(cachedId, cachedDescription, isPropertyAccessor = false)
+                        mask = cached.mask
+                    } else {
+                        prop.acceptVoid(this)
+                    }
                     createContainer()
                     classFqnSegments.add(MangleConstant.BACKING_FIELD_NAME)
                     setDescriptionIfLocalDeclaration(declaration)
