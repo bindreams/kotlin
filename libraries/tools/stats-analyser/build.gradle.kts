@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":core:compiler.common"))
     implementation(libs.gson)
     testImplementation(kotlin("test"))
+    testImplementation(project(":core:language.targets.jvm"))
 }
 
 tasks.withType<Test> {

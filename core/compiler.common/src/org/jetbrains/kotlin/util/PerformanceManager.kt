@@ -25,19 +25,22 @@ import kotlin.contracts.contract
  * The class is not thread-safe; all functions should be called sequentially phase-by-phase within a specific module
  * to get reliable performance measurements.
  */
-abstract class PerformanceManager(val targetPlatform: TargetPlatform, val presentableName: String) {
+abstract class PerformanceManager(
+    val targetPlatform: TargetPlatform,
+    val presentableName: String,
+    internal val clock: PerfClock = SystemPerfClock.Default,
+) {
     companion object {
         private const val DEBUG_MODE: Boolean = false
     }
 
     private lateinit var thread: Thread
-    private lateinit var threadMXBean: ThreadMXBean
 
     init {
         initializeCurrentThread()
     }
 
-    private fun currentTime(): Time = Time(System.nanoTime(), threadMXBean.currentThreadUserTime, threadMXBean.currentThreadCpuTime)
+    private fun currentTime(): Time = Time(clock.wallNanos(), clock.threadUserNanos(), clock.threadCpuNanos())
 
     private var currentPhaseType: PhaseType = PhaseType.Initialization
     private var phaseStartTime: Time? = currentTime()
@@ -80,7 +83,6 @@ abstract class PerformanceManager(val targetPlatform: TargetPlatform, val presen
 
     fun initializeCurrentThread() {
         thread = Thread.currentThread()
-        threadMXBean = ManagementFactory.getThreadMXBean().also { it.isThreadCpuTimeEnabled = true }
     }
 
     val unitStats: UnitStats by lazy {
@@ -429,7 +431,11 @@ abstract class PerformanceManager(val targetPlatform: TargetPlatform, val presen
     }
 }
 
-class PerformanceManagerImpl(targetPlatform: TargetPlatform, presentableName: String) : PerformanceManager(targetPlatform, presentableName) {
+class PerformanceManagerImpl(
+    targetPlatform: TargetPlatform,
+    presentableName: String,
+    clock: PerfClock = SystemPerfClock.Default,
+) : PerformanceManager(targetPlatform, presentableName, clock) {
     companion object {
         /**
          * Useful for measuring time when a pipeline is split on multiple parallel steps (in multithread mode or not)
@@ -482,3 +488,36 @@ annotation class PotentiallyIncorrectPhaseTimeMeasurement
 
 @RequiresOptIn(level = RequiresOptIn.Level.WARNING, message = "Don't use in K2")
 annotation class DeprecatedMeasurementForBackCompatibility
+
+/**
+ * Time source for [PerformanceManager]. Injectable so measurement can be tested deterministically.
+ * [wallNanos] is monotonic wall-clock; the thread-time reads back only the coarse phase measurements.
+ */
+interface PerfClock {
+    fun wallNanos(): Long
+    fun threadUserNanos(): Long
+    fun threadCpuNanos(): Long
+}
+
+/**
+ * Production [PerfClock]. Reads `System.nanoTime` for wall time and the thread [ThreadMXBean] for user/cpu time.
+ * When the JVM has no per-thread CPU clock, the thread-time getters return 0 ("not measured") instead of throwing.
+ */
+class SystemPerfClock(
+    private val cpuTimeSupported: Boolean,
+    private val userTimeReader: () -> Long,
+    private val cpuTimeReader: () -> Long,
+) : PerfClock {
+    override fun wallNanos(): Long = System.nanoTime()
+    override fun threadUserNanos(): Long = if (cpuTimeSupported) userTimeReader() else 0L
+    override fun threadCpuNanos(): Long = if (cpuTimeSupported) cpuTimeReader() else 0L
+
+    companion object {
+        val Default: PerfClock = run {
+            val bean = ManagementFactory.getThreadMXBean()
+            val supported = bean.isThreadCpuTimeSupported
+            if (supported) bean.isThreadCpuTimeEnabled = true // guarded: cannot throw when unsupported
+            SystemPerfClock(supported, { bean.currentThreadUserTime }, { bean.currentThreadCpuTime })
+        }
+    }
+}
