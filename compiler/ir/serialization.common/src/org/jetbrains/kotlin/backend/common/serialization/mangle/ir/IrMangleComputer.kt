@@ -56,12 +56,14 @@ open class IrMangleComputer(
 
     override fun copy(newMode: MangleMode) = IrMangleComputer(builder, newMode, compatibleMode)
 
+    private val visitor = Visitor()
+
     final override fun IrDeclaration.visitParent() {
-        parent.acceptVoid(Visitor())
+        parent.acceptVoid(visitor)
     }
 
     final override fun IrDeclaration.visit() {
-        acceptVoid(Visitor())
+        acceptVoid(visitor)
     }
 
     override fun IrDeclaration.asTypeParameterContainer(): IrDeclaration =
@@ -73,7 +75,7 @@ open class IrMangleComputer(
             declarationParent.parent
         else
             declarationParent
-        realParent.acceptVoid(Visitor())
+        realParent.acceptVoid(visitor)
     }
 
     override fun getContextParameters(function: IrFunction): List<IrValueParameter> =
@@ -134,6 +136,28 @@ open class IrMangleComputer(
 
     final override fun getIndexOfTypeParameter(typeParameter: IrTypeParameterSymbol, container: IrDeclaration) = typeParameter.owner.index
 
+    private var fqnameComputers: ArrayList<IrMangleComputer>? = null
+    private var fqnameDepth = 0
+
+    private inline fun withFqnameComputer(block: IrMangleComputer.() -> Unit) {
+        // Per-depth pool: every nesting level of FQNAME sub-visit (local classes
+        // reached through a parent chain can re-enter mangleType) is served from a
+        // reused instance — no allocation fallback at any depth. Each pooled
+        // sub-computer additionally has its own pool, so nesting through the
+        // delegate chain reuses too.
+        val pool = fqnameComputers ?: ArrayList<IrMangleComputer>(2).also { fqnameComputers = it }
+        val depth = fqnameDepth
+        if (pool.size <= depth) pool.add(copy(MangleMode.FQNAME))
+        val delegate = pool[depth]
+        delegate.typeParameterContainers.clear() // reproduce fresh-copy state
+        fqnameDepth = depth + 1
+        try {
+            delegate.block()
+        } finally {
+            fqnameDepth = depth
+        }
+    }
+
     final override fun mangleType(tBuilder: StringBuilder, type: IrType, declarationSiteSession: Nothing?) {
         when (type) {
             is IrSimpleType -> {
@@ -141,10 +165,9 @@ open class IrMangleComputer(
                     is IrClassSymbol -> {
                         val signature = classifier.signature
                         when {
-                            classifier.isBound -> with(copy(MangleMode.FQNAME)) { classifier.owner.visit() }
-                            signature is IdSignature.CommonSignature -> with(copy(MangleMode.SIGNATURE)) {
-                                builder.appendSignature(signature.computeName())
-                            }
+                            classifier.isBound -> withFqnameComputer { classifier.owner.visit() }
+                            signature is IdSignature.CommonSignature ->
+                                builder.append(signature.computeName())
                             else -> error("Unbound classifier with signature $signature inside type ${type.render()}")
                         }
                     }
