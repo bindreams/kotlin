@@ -158,6 +158,24 @@ open class IrMangleComputer(
         }
     }
 
+    private var fqnameByClass: HashMap<IrClass, String>? = null
+
+    private fun appendBoundClassFqname(tBuilder: StringBuilder, irClass: IrClass) {
+        // Enforced contract, not a one-time reading-verified assumption: the memo
+        // captures substring(start) from tBuilder while the sub-visit appends via the
+        // shared `builder` — sound only if they are the same instance.
+        require(tBuilder === builder) { "mangleType builder diverged from the shared builder" }
+        val cache = fqnameByClass ?: HashMap<IrClass, String>().also { fqnameByClass = it }
+        val cached = cache[irClass]
+        if (cached != null) {
+            tBuilder.append(cached)
+            return
+        }
+        val start = tBuilder.length
+        withFqnameComputer { irClass.visit() }
+        cache[irClass] = tBuilder.substring(start)
+    }
+
     final override fun mangleType(tBuilder: StringBuilder, type: IrType, declarationSiteSession: Nothing?) {
         when (type) {
             is IrSimpleType -> {
@@ -165,7 +183,7 @@ open class IrMangleComputer(
                     is IrClassSymbol -> {
                         val signature = classifier.signature
                         when {
-                            classifier.isBound -> withFqnameComputer { classifier.owner.visit() }
+                            classifier.isBound -> appendBoundClassFqname(tBuilder, classifier.owner)
                             signature is IdSignature.CommonSignature ->
                                 builder.append(signature.computeName())
                             else -> error("Unbound classifier with signature $signature inside type ${type.render()}")
