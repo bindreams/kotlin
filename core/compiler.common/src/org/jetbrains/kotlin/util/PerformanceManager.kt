@@ -54,7 +54,7 @@ abstract class PerformanceManager(
     private var jitTimeMillis: Long? = null
     private val extendedStats: MutableList<String> = mutableListOf()
 
-    private var currentDynamicPhaseTime: Time? = null
+    private var currentDynamicPhaseStartNanos: Long? = null
     private var currentDynamicPhase: String? = null
     private val dynamicPhaseMeasurements = LinkedHashMap<Pair<PhaseType, String>, Time>()
 
@@ -237,21 +237,20 @@ abstract class PerformanceManager(
     }
 
     fun notifyDynamicPhaseStarted(name: String) {
-        currentDynamicPhaseTime = currentTime()
+        currentDynamicPhaseStartNanos = clock.wallNanos()
         currentDynamicPhase = name
     }
 
     fun notifyDynamicPhaseFinished(name: String, parentPhaseType: PhaseType) {
-        assertIfDebug(currentDynamicPhaseTime != null)
         assertIfDebug(currentDynamicPhase == name)
-
-        val localCurrentDynamicPhaseTime = currentDynamicPhaseTime
-        assertIfDebug(localCurrentDynamicPhaseTime != null) { "Dynamic measurement $name must have been started before finishing" }
-        if (localCurrentDynamicPhaseTime != null) {
-            dynamicPhaseMeasurements[parentPhaseType to name] =
-                (dynamicPhaseMeasurements[parentPhaseType to name] ?: Time.ZERO) + (currentTime() - localCurrentDynamicPhaseTime)
+        val start = currentDynamicPhaseStartNanos
+        assertIfDebug(start != null) { "Dynamic measurement $name must have been started before finishing" }
+        if (start != null) {
+            val key = parentPhaseType to name
+            val elapsedNanos = clock.wallNanos() - start
+            dynamicPhaseMeasurements[key] = (dynamicPhaseMeasurements[key] ?: Time.ZERO) + Time(elapsedNanos, 0, 0)
         }
-        currentDynamicPhaseTime = null
+        currentDynamicPhaseStartNanos = null
     }
 
     fun notifyPhaseStarted(newPhaseType: PhaseType) {

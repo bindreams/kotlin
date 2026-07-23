@@ -66,4 +66,79 @@ class PerformanceManagerDynamicMeasurementTest {
         assertEquals(42L, clock.threadUserNanos())
         assertEquals(99L, clock.threadCpuNanos())
     }
+
+    @Test
+    fun dynamicMeasurementUsesOnlyWallClock() {
+        val clock = FakePerfClock()
+        val pm = manager(clock).apply { detailedPerf = true }
+        val userBefore = clock.userCalls
+        val cpuBefore = clock.cpuCalls
+        val wallBefore = clock.wallCalls
+        pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrLowering) { }
+        assertEquals(userBefore, clock.userCalls, "dynamic path must not read thread user time")
+        assertEquals(cpuBefore, clock.cpuCalls, "dynamic path must not read thread cpu time")
+        assertEquals(wallBefore + 2, clock.wallCalls, "dynamic path reads the wall clock twice (start + finish)")
+    }
+
+    @Test
+    fun dynamicMeasurementRecordsWallDeltaAndZeroCpu() {
+        val clock = FakePerfClock()
+        val pm = manager(clock).apply { detailedPerf = true }
+        clock.wall = 100
+        pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrLowering) { clock.wall = 250 }
+        val stats = pm.unitStats.dynamicStats.orEmpty().single { it.name == "L" }
+        assertEquals(150L, stats.time.nanos)
+        assertEquals(0L, stats.time.userNanos)
+        assertEquals(0L, stats.time.cpuNanos)
+    }
+
+    @Test
+    fun dynamicMeasurementsWithSameNameAccumulate() {
+        val clock = FakePerfClock()
+        val pm = manager(clock).apply { detailedPerf = true }
+        clock.wall = 100
+        pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrLowering) { clock.wall = 250 }
+        clock.wall = 300
+        pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrLowering) { clock.wall = 700 }
+        val stats = pm.unitStats.dynamicStats.orEmpty().single { it.name == "L" }
+        assertEquals(550L, stats.time.nanos)
+    }
+
+    @Test
+    fun sameNameDifferentParentPhaseStaysDistinct() {
+        val clock = FakePerfClock()
+        val pm = manager(clock).apply { detailedPerf = true }
+        clock.wall = 0
+        pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrPreLowering) { clock.wall = 10 }
+        clock.wall = 100
+        pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrLowering) { clock.wall = 130 }
+        val all = pm.unitStats.dynamicStats.orEmpty().filter { it.name == "L" }
+        assertEquals(2, all.size, "same name under different parent phase must not merge")
+        assertEquals(10L, all.single { it.parentPhaseType == PhaseType.IrPreLowering }.time.nanos)
+        assertEquals(30L, all.single { it.parentPhaseType == PhaseType.IrLowering }.time.nanos)
+    }
+
+    @Test
+    fun dynamicMeasurementRecordsAndResetsWhenBlockThrows() {
+        val clock = FakePerfClock()
+        val pm = manager(clock).apply { detailedPerf = true }
+        clock.wall = 100
+        var threw = false
+        try {
+            pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrLowering) {
+                clock.wall = 400
+                throw RuntimeException("boom")
+            }
+        } catch (e: RuntimeException) {
+            threw = true
+        }
+        assertTrue(threw, "the exception must propagate")
+        // A later measurement must start cleanly (start state was reset in finally).
+        clock.wall = 1000
+        pm.tryMeasureDynamicPhaseTime("M", PhaseType.IrLowering) { clock.wall = 1005 }
+        // Single unitStats read (it is `by lazy` — one snapshot) after both measurements complete.
+        val stats = pm.unitStats.dynamicStats.orEmpty()
+        assertEquals(300L, stats.single { it.name == "L" }.time.nanos, "wall delta recorded via finally even when block throws")
+        assertEquals(5L, stats.single { it.name == "M" }.time.nanos, "start state reset after a throwing measurement")
+    }
 }
