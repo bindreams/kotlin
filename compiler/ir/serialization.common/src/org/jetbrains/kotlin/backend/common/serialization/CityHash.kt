@@ -216,6 +216,39 @@ public fun cityHash64(s: ByteArray, pos: Int = 0, len: Int = s.size): ULong {
 fun String.cityHash64(): Long =
     cityHash64(this.toByteArray()).toLong()
 
+/** Reusable UTF-8 scratch state for hashing without a fresh ByteArray per call. */
+class ByteArrayScratch {
+    private var encoder: java.nio.charset.CharsetEncoder =
+        Charsets.UTF_8.newEncoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
+    private var bytes: ByteArray = ByteArray(256)
+
+    /** Encodes [chars] exactly as `chars.toByteArray(Charsets.UTF_8)` would (the JDK
+     * String encoder is UTF-8 with REPLACE on malformed input) into the reused buffer.
+     * Returns the encoded length; the bytes are in [buffer]. */
+    fun encodeUtf8(chars: CharSequence): Int {
+        // Worst case for UTF-8: 3 bytes/char for BMP code points, and 4 bytes per surrogate
+        // pair (2 chars) = 2 bytes/char, so 3 bytes/char is a safe upper bound for any input,
+        // including unpaired surrogates replaced 1-for-1 by the REPLACE action.
+        val maxBytes = chars.length * 3 + 1
+        if (bytes.size < maxBytes) bytes = ByteArray(maxOf(maxBytes, bytes.size * 2))
+        val out = java.nio.ByteBuffer.wrap(bytes)
+        encoder.reset()
+        val cb = java.nio.CharBuffer.wrap(chars)
+        encoder.encode(cb, out, true).also { check(!it.isError && !it.isOverflow) { "encode failed for length ${chars.length}" } }
+        encoder.flush(out).also { check(!it.isError) { "flush failed" } }
+        return out.position()
+    }
+
+    val buffer: ByteArray get() = bytes
+}
+
+fun cityHash64(chars: CharSequence, scratch: ByteArrayScratch): Long {
+    val len = scratch.encodeUtf8(chars)
+    return cityHash64(scratch.buffer, 0, len).toLong()
+}
+
 fun String.cityHash64String(): String =
     cityHash64(this.toByteArray()).toString(Character.MAX_RADIX)
 

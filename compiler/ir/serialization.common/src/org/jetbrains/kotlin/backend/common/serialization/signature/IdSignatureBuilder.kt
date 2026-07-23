@@ -5,6 +5,8 @@
 
 package org.jetbrains.kotlin.backend.common.serialization.signature
 
+import org.jetbrains.kotlin.backend.common.serialization.ByteArrayScratch
+import org.jetbrains.kotlin.backend.common.serialization.cityHash64
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.util.IdSignature
 import org.jetbrains.kotlin.ir.util.KotlinMangler
@@ -12,6 +14,10 @@ import org.jetbrains.kotlin.name.FqName
 
 abstract class IdSignatureBuilder<Declaration : Any, Mangler : KotlinMangler<Declaration>> {
     private data class PropertyAccessorIdHashAndDescription(val id: Long, val description: String)
+
+    // Confined to this builder instance: IdSignatureBuilder instances are created and used
+    // per computer/context (never shared across threads), so no @Volatile/synchronization needed.
+    private val hashScratch = ByteArrayScratch()
 
     protected var packageFqn: FqName = FqName.ROOT
     protected val classFqnSegments = mutableListOf<String>()
@@ -68,7 +74,7 @@ abstract class IdSignatureBuilder<Declaration : Any, Mangler : KotlinMangler<Dec
     protected fun setHashIdAndDescriptionFor(declaration: Declaration, isPropertyAccessor: Boolean) {
         mangler.run {
             val mangledName = declaration.signatureString(compatibleMode = false)
-            val id = mangledName.hashMangle
+            val id = cityHash64(mangledName, hashScratch)
             setHashIdAndDescription(id, mangledName, isPropertyAccessor)
         }
     }
