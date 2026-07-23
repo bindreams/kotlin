@@ -477,7 +477,8 @@ inline fun <T> PerformanceManager?.tryMeasurePhaseTime(phaseType: PhaseType, blo
 }
 
 inline fun <T> PerformanceManager?.tryMeasureDynamicPhaseTime(name: String, parentPhaseType: PhaseType, block: () -> T): T {
-    if (this == null) return block()
+    // Gate per-lowering measurement behind -Xdetailed-perf so ordinary builds pay nothing.
+    if (this == null || !detailedPerf) return block()
 
     try {
         notifyDynamicPhaseStarted(name)

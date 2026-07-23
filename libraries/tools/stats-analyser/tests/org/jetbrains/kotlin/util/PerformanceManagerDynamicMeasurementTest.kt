@@ -162,4 +162,27 @@ class PerformanceManagerDynamicMeasurementTest {
         val stats = parent.unitStats.dynamicStats.orEmpty().single { it.name == "BackendPhase" }
         assertEquals(250L, stats.time.nanos, "child dynamic row survives the merge into the parent")
     }
+
+    @Test
+    fun dynamicMeasurementSkippedWhenDetailedPerfOff() {
+        val clock = FakePerfClock()
+        val pm = manager(clock) // detailedPerf defaults to false
+        val wallBefore = clock.wallCalls
+        var ran = false
+        pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrLowering) { ran = true }
+        assertTrue(ran, "the measured block must still run when detailedPerf is off")
+        assertEquals(wallBefore, clock.wallCalls, "no clock reads when detailedPerf is off")
+        assertTrue(pm.unitStats.dynamicStats.orEmpty().isEmpty(), "no dynamic stats recorded when detailedPerf is off")
+    }
+
+    @Test
+    fun dynamicMeasurementRecordedWhenDetailedPerfOn() {
+        val clock = FakePerfClock()
+        val pm = manager(clock).apply { detailedPerf = true }
+        pm.tryMeasureDynamicPhaseTime("L", PhaseType.IrLowering) { }
+        assertTrue(
+            pm.unitStats.dynamicStats.orEmpty().any { it.name == "L" },
+            "dynamic stats recorded when detailedPerf is on",
+        )
+    }
 }
