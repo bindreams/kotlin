@@ -22,16 +22,28 @@ abstract class IrAbstractSimpleType(
     final override val nullability: SimpleTypeNullability,
 ) : IrSimpleType() {
 
+    // Cached on first use. Sound because the hash inputs are immutable per instance:
+    // classifier hash is signature-based (signature is a constructor val on symbol impls)
+    // or identity-based, and nullability/arguments never change. 0 = not yet computed;
+    // a type whose real hash is 0 is simply recomputed each call (exact legacy behavior).
+    @Volatile
+    private var cachedHashCode: Int = 0
+
     override fun equals(other: Any?): Boolean =
         other is IrAbstractSimpleType &&
                 FqNameEqualityChecker.areEqual(classifier, other.classifier) &&
                 nullability == other.nullability &&
                 arguments == other.arguments
 
-    override fun hashCode(): Int =
-        (FqNameEqualityChecker.getHashCode(classifier) * 31 +
+    override fun hashCode(): Int {
+        val cached = cachedHashCode
+        if (cached != 0) return cached
+        val computed = (FqNameEqualityChecker.getHashCode(classifier) * 31 +
                 nullability.hashCode()) * 31 +
                 arguments.hashCode()
+        cachedHashCode = computed
+        return computed
+    }
 }
 
 abstract class IrDelegatedSimpleType : IrSimpleType() {
