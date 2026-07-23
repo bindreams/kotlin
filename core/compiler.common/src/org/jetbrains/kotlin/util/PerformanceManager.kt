@@ -521,7 +521,16 @@ class SystemPerfClock(
         val Default: PerfClock = run {
             val bean = ManagementFactory.getThreadMXBean()
             val supported = bean.isThreadCpuTimeSupported
-            if (supported) bean.isThreadCpuTimeEnabled = true // guarded: cannot throw when unsupported
+            if (supported) {
+                bean.isThreadCpuTimeEnabled = true
+            } else {
+                // The getters throw UnsupportedOperationException when this is false; we return 0 instead.
+                // Surface the degradation once so a 0 here isn't mistaken for a genuine zero-duration measurement.
+                System.err.println(
+                    "warning: this JVM does not support per-thread CPU time; per-phase user/CPU time will be " +
+                            "reported as 0 (wall-clock time is unaffected)."
+                )
+            }
             SystemPerfClock(supported, { bean.currentThreadUserTime }, { bean.currentThreadCpuTime })
         }
     }

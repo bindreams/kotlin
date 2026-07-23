@@ -148,7 +148,7 @@ class PerformanceManagerDynamicMeasurementTest {
         val childNotStarted = PerformanceManagerImpl.createChildIfNeeded(parent, start = false)!!
         val childStarted = PerformanceManagerImpl.createChildIfNeeded(parent, start = true)!!
         assertTrue(childNotStarted.detailedPerf, "child (start=false) must inherit detailedPerf")
-        assertTrue(childStarted.detailedPerf, "child (start=true, the Native codegen path) must inherit detailedPerf")
+        assertTrue(childStarted.detailedPerf, "child (start=true) must inherit detailedPerf")
     }
 
     @Test
