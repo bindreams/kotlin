@@ -44,7 +44,7 @@ class CommonSignatureCachingTest {
     @Test
     fun topLevelSignatureIsCachedInstance() {
         val nested = sig("a.b", "C.d", id = 7L)
-        assertSame(nested.topLevelSignature(), nested.topLevelSignature()) // RED before change
+        assertSame(nested.topLevelSignature(), nested.topLevelSignature())
     }
 
     @Test
@@ -53,12 +53,9 @@ class CommonSignatureCachingTest {
         val nonRecursiveBit = 1L shl IdSignature.Flags.entries.first { !it.recursive }.ordinal
         val s = sig("a.b", "C", id = 1L, mask = nonRecursiveBit)
         val top = s.topLevelSignature() as IdSignature.CommonSignature
-        // flags() is `protected` on IdSignature/CommonSignature and unreachable from this
-        // package; CommonSignature.flags() is defined as `= mask`, so assert on the public
-        // `mask` property instead — identical value, no access-modifier change needed.
-        // PINNED_ADAPTED_MASK captured by running this expression against the unmodified
-        // (pre-change) IdSignature.kt: a probe asserting -1L failed with "expected: <-1>
-        // but was: <0>", so the actual pre-change value is 0L.
+        // flags() is protected and unreachable from this package; CommonSignature.flags() == mask,
+        // so assert on `mask` instead (same value). PINNED_ADAPTED_MASK = 0L, captured by running
+        // this expression against the unmodified (pre-change) IdSignature.kt.
         val PINNED_ADAPTED_MASK = 0L
         assertEquals(PINNED_ADAPTED_MASK, top.mask)
         assertEquals("C", top.declarationFqName)

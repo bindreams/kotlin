@@ -29,9 +29,8 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class DeclarationTableMemoizationTest {
-    // Fixture idiom from IrSignatureClashTest.kt:51-72 — module + file + buildFun.
-    // (Copied minimally here rather than reusing the shared testFixtures class, per the task's
-    // instruction not to refactor shared testFixtures.)
+    // Fixture idiom from IrSignatureClashTest.kt:51-72 — module + file + buildFun, kept local
+    // rather than merged into the shared testFixtures class.
 
     private class CountingMangler(private val delegate: KotlinMangler.IrMangler) :
         KotlinMangler.IrMangler by delegate {
@@ -57,7 +56,7 @@ class DeclarationTableMemoizationTest {
         // A real (non-null) package-fragment descriptor is required: IrFileSymbolImpl.descriptor falls back to
         // casting `owner as IrDeclaration` when constructed with a null descriptor, and IrFile is not an
         // IrDeclaration — isFromCInteropLibrary() (which walks up to the package fragment) would otherwise
-        // throw ClassCastException, independent of this task's changes.
+        // throw ClassCastException.
         val packageFragmentDescriptor = EmptyPackageFragmentDescriptor(module.descriptor, packageFqName)
         return IrFileImpl(fileEntry, IrFileSymbolImpl(packageFragmentDescriptor), packageFqName, module).also { module.files += it }
     }
@@ -137,7 +136,6 @@ class DeclarationTableMemoizationTest {
 
     @Test
     fun repeatedSignatureByDeclarationIsStableAcrossModes() {
-        // equality pin across modes (the equivalence angle, green before AND after)
         val (file, table, fn) = createKonanFixture()
         table.inFile(file) {
             assertEquals(

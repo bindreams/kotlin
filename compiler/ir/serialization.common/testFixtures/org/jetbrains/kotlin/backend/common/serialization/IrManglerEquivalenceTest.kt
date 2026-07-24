@@ -40,18 +40,15 @@ import org.junit.jupiter.api.Test
  * Equivalence-pinning tests for the IR name-mangling computers (see [BaseKotlinMangleComputer][org.jetbrains.kotlin.backend.common.serialization.mangle.BaseKotlinMangleComputer]).
  *
  * Golden strings are captured once from a known-good mangler revision and must never be regenerated after
- * a task changes mangler code; each optimization task landing in `mangle/` re-runs this suite unchanged to
- * prove observation-equivalence (identical [signatureString][KotlinMangler.signatureString] /
- * [mangleString][KotlinMangler.IrMangler.mangleString] output) between the pre- and post-change mangler.
- *
- * Reused (unmodified fixture list and contract) by later optimization tasks touching the same mangle computers.
+ * a mangler change; each change to `mangle/` re-runs this suite unchanged to prove observation-equivalence
+ * (identical [signatureString][KotlinMangler.signatureString] / [mangleString][KotlinMangler.IrMangler.mangleString]
+ * output) between the pre- and post-change mangler.
  */
 abstract class IrManglerEquivalenceTest {
     abstract val irMangler: KotlinMangler.IrMangler
 
     /**
-     * Six fixtures exercising the shapes of the mangler that the hoist-out-of-parameter-loop optimization
-     * (and later mangle-computer optimizations) touch:
+     * Six fixtures exercising key shapes of the mangler:
      *
      * 1. top-level fun with 3 String params
      * 2. member fun in a class
@@ -289,9 +286,8 @@ abstract class IrManglerEquivalenceTest {
     @Test
     fun signatureStringsMatchGoldens() {
         val goldens = loadGoldens()
-        // Named access (not short-form destructuring) — see IrManglerEquivalenceTest.fixtures() KDoc / task notes:
-        // this fork resolves `val (a, b) = pair` by property name, and `Pair` exposes `first`/`second`, not
-        // `name`/`declaration`.
+        // Named access, not destructuring: this fork resolves `val (a, b) = pair` by property name, and
+        // `Pair` exposes `first`/`second`, not `name`/`declaration`.
         for (fixture in fixtures()) {
             val name = fixture.first
             val declaration = fixture.second
@@ -318,8 +314,8 @@ abstract class IrManglerEquivalenceTest {
      * are equivalence-only characterization: this suite proves post-change output is byte-identical to
      * pre-change output for those shapes, not that the pre-change baseline itself is correct. Baseline
      * correctness for those shapes is carried by fixture (1)'s grammar derivation, the existing signature-clash
-     * and unbound-IR signature suites, and Task 9's klib dump equivalence. Goldens must never be regenerated
-     * after a task changes mangler code — regenerating them would defeat the pin.
+     * and unbound-IR signature suites, and klib dump equivalence checks. Goldens must never be regenerated
+     * after a mangler change — regenerating them would defeat the pin.
      */
     protected abstract fun loadGoldens(): Map<String, String>
 

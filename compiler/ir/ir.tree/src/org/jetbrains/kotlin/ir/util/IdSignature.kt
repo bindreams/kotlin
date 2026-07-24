@@ -276,18 +276,15 @@ sealed class IdSignature {
     ) : IdSignature() {
         override val isPubliclyVisible: Boolean get() = true
 
-        // Caching discipline: a cache field is only justified for values with
-        // demonstrated REPEAT access per instance — for single-shot access a plain
-        // computed getter beats an unconditional field on every instance. Evidence from
-        // Step 1's call-site survey: topLevelSignature() (3+ calls per public symbol
-        // lookup) is repeat-accessed; shortName/firstNameSegment/nameSegments call
-        // sites are effectively single-shot per instance → plain getters, no fields.
+        // A cache field is only justified for repeat-access values: topLevelSignature()
+        // (3+ calls per public symbol lookup) gets one; shortName/firstNameSegment/
+        // nameSegments are single-shot per instance, so plain getters beat an
+        // unconditional field on every instance.
         //
-        // packageFqNameObject stays an EAGER val, exactly as before: the original
-        // publishes one FqName identity per signature instance; a lazy cache could
-        // hand racing first-callers distinct (equal) instances, and FqName's
-        // identity-usage surface — unlike IdSignature's — has not been surveyed.
-        // Cost is unchanged from the original code.
+        // packageFqNameObject is an eager val: it publishes one FqName identity per
+        // signature instance, and a lazy cache could hand racing first-callers
+        // distinct (equal) instances; FqName's identity-usage surface — unlike
+        // IdSignature's — has not been surveyed.
         private val packageFqNameObject = FqName(packageFqName)
 
         override fun packageFqName(): FqName = packageFqNameObject
@@ -315,10 +312,8 @@ sealed class IdSignature {
 
         private fun computeTopLevelSignature(): IdSignature {
             if (declarationFqName.isEmpty()) {
-                // assert (not check), deliberately: upgrading would turn a today-silent
-                // invariant violation into a new crash — out of scope for a
-                // behavior-preserving change. The cache stores exactly what the
-                // uncached path returned for the same instance.
+                // assert, not check: upgrading would turn a currently-silent
+                // invariant violation into a new crash.
                 assert(id == null)
                 // package signature
                 return this

@@ -30,12 +30,11 @@ class IrSimpleTypeHashCodeTest {
         (FqNameEqualityChecker.getHashCode(type.classifier) * 31 +
                 type.nullability.hashCode()) * 31 + type.arguments.hashCode()
 
-    // NOTE on oracles: a literal golden hash is impossible — SimpleTypeNullability is an
-    // enum whose hashCode is identity-based and differs per JVM run. referenceHash is a
-    // transcription of the PRE-CHANGE implementation, so this suite is refactor
-    // characterization ONLY; baseline correctness is carried by the existing signature
-    // suites and Task 9's klib dump-signatures/dump-ir equivalence — those are the
-    // actual oracles. The caching itself is observed via reflection below.
+    // NOTE on oracles: a literal golden hash is impossible — SimpleTypeNullability is an enum
+    // whose hashCode is identity-based and differs per JVM run. referenceHash is a transcription
+    // of the PRE-CHANGE implementation, so this suite is refactor characterization ONLY; baseline
+    // correctness is carried by the existing signature suites and klib dump equivalence checks.
+    // The caching itself is observed via reflection below.
     @Test
     fun hashMatchesLegacyFormulaAndIsStable() {
         val string = IrSimpleTypeImpl(classSymbol("kotlin.String"), false, emptyList(), emptyList())

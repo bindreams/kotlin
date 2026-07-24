@@ -22,10 +22,9 @@ abstract class IrAbstractSimpleType(
     final override val nullability: SimpleTypeNullability,
 ) : IrSimpleType() {
 
-    // Cached on first use. Sound because the hash inputs are immutable per instance:
-    // classifier hash is signature-based (signature is a constructor val on symbol impls)
-    // or identity-based, and nullability/arguments never change. 0 = not yet computed;
-    // a type whose real hash is 0 is simply recomputed each call (exact legacy behavior).
+    // Cached on first use: hash inputs are immutable per instance (classifier hash is
+    // signature- or identity-based; nullability/arguments never change). 0 = not yet
+    // computed; a genuine hash of 0 is harmlessly recomputed every time.
     @Volatile
     private var cachedHashCode: Int = 0
 

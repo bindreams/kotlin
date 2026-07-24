@@ -41,10 +41,9 @@ abstract class ObjCFunctionNameMangleComputer<ValueParameter : Any> : PlatformSp
 
     abstract fun getValueParameterName(valueParameter: ValueParameter): Name
 
-    // Function-invariant: the computer instance is confined to a single mangle call (see the equivalence
-    // proof in ir/serialization.native's NativeIrManglerEquivalenceTest / task-4-report.md), so caching this
-    // decision across the N calls to computePlatformSpecificValueParameterPrefix per mangled function is safe
-    // without @Volatile or other synchronization.
+    // Confined to a single mangle call (verified by NativeIrManglerEquivalenceTest), so caching this
+    // decision across the N calls to computePlatformSpecificValueParameterPrefix per mangled function
+    // needs no @Volatile or other synchronization.
     private var valueParameterPrefixEnabled: Boolean? = null
 
     final override fun computePlatformSpecificFunctionName(): String? {

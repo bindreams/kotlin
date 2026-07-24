@@ -12,9 +12,9 @@ import org.jetbrains.kotlin.ir.util.KotlinMangler
 class NativeIrManglerEquivalenceTest : IrManglerEquivalenceTest() {
     override val irMangler: KotlinMangler.IrMangler = KonanManglerIr
 
-    // Goldens print-pinned from the unmodified mangler (branch azhukova/perf-signature-mangling @
-    // b519e07dc76, before the platform-name-computer hoist). See IrManglerEquivalenceTest.loadGoldens KDoc
-    // for the pinning discipline: never regenerate after a mangler change.
+    // Goldens print-pinned from the unmodified mangler, before the platform-name-computer hoist. See
+    // IrManglerEquivalenceTest.loadGoldens KDoc for the pinning discipline: never regenerate after a
+    // mangler change.
     override fun loadGoldens(): Map<String, String> = mapOf(
         // Hand-derivation from the MangleConstant grammar (independent oracle, not print-pinned):
         // `foo(a: String, b: String, c: String): Unit`, top-level, mode SIGNATURE (fqn=false, signature=true):

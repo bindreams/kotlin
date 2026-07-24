@@ -161,9 +161,9 @@ open class IrMangleComputer(
     private var fqnameByClass: HashMap<IrClass, String>? = null
 
     private fun appendBoundClassFqname(tBuilder: StringBuilder, irClass: IrClass) {
-        // Enforced contract, not a one-time reading-verified assumption: the memo
-        // captures substring(start) from tBuilder while the sub-visit appends via the
-        // shared `builder` — sound only if they are the same instance.
+        // Enforced at runtime (not just reading-verified): the memo captures substring(start)
+        // from tBuilder while the sub-visit appends via the shared `builder` — sound only if
+        // they're the same instance.
         require(tBuilder === builder) { "mangleType builder diverged from the shared builder" }
         val cache = fqnameByClass ?: HashMap<IrClass, String>().also { fqnameByClass = it }
         val cached = cache[irClass]
