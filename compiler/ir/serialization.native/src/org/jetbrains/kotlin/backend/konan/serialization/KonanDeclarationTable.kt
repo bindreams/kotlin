@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.backend.common.serialization.signature.DescToIrIdSig
 import org.jetbrains.kotlin.ir.IrBuiltIns
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
 import org.jetbrains.kotlin.ir.util.IdSignature
+import org.jetbrains.kotlin.ir.util.render
 
 class KonanGlobalDeclarationTable(
     builtIns: IrBuiltIns?
@@ -25,15 +26,29 @@ class KonanGlobalDeclarationTable(
 class KonanDeclarationTable(globalTable: KonanGlobalDeclarationTable) : DeclarationTable<KonanGlobalDeclarationTable>(globalTable) {
     private val signatureIdComposer = DescToIrIdSignatureComputer(KonanIdSignaturer(KonanManglerDesc))
 
-    // Valid: table lifetime ⊆ serialization/FO-linking window; declarations are not
-    // mutated there (TopLevelPhases.kt call order).
+    // With -ea, verifyMemoizedDecisions recomputes on every cache hit (below), restoring
+    // pre-memoization cost; with assertions off, hits are a single HashMap lookup.
+    private val verifyMemoizedDecisions = javaClass.desiredAssertionStatus()
+
+    // Table lifetime ⊆ serialization/FO-linking window (TopLevelPhases.kt); verified under -ea below.
     private val isFromCInteropLibraryCache = HashMap<IrDeclaration, Boolean>()
 
     // TODO: We should get rid of this extension point in favor of proper support in IR-based mangler.
-    override fun tryComputeBackendSpecificSignature(declaration: IrDeclaration): IdSignature? =
-            if (isFromCInteropLibraryCache.getOrPut(declaration) { declaration.isFromCInteropLibrary() }) {
-                signatureIdComposer.computeSignature(declaration)
-            } else null
+    override fun tryComputeBackendSpecificSignature(declaration: IrDeclaration): IdSignature? {
+        val cached = isFromCInteropLibraryCache[declaration]
+        val isFromCInterop = if (cached != null) {
+            if (verifyMemoizedDecisions) {
+                val fresh = declaration.isFromCInteropLibrary()
+                check(fresh == cached) {
+                    "isFromCInteropLibrary changed for ${declaration.render()} during table lifetime"
+                }
+            }
+            cached
+        } else {
+            declaration.isFromCInteropLibrary().also { isFromCInteropLibraryCache[declaration] = it }
+        }
+        return if (isFromCInterop) signatureIdComposer.computeSignature(declaration) else null
+    }
 
     override fun clear() {
         super.clear()

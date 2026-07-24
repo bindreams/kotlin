@@ -93,26 +93,33 @@ class DeclarationTableMemoizationTest {
         val global = object : GlobalDeclarationTable(mangler) {}
         val table = DeclarationTable.Default(global)
         val (file, fn) = createFunctionFixture()
+        // Under -ea, DeclarationTable.verifyMemoizedDecisions recomputes (and re-walks the mangler)
+        // on every cache hit to verify it against the stored decision; with assertions off, a hit
+        // is a plain lookup. Read the flag so this test holds under both.
+        val verifyMemoizedDecisions = DeclarationTable::class.java
+            .getDeclaredField("verifyMemoizedDecisions").apply { isAccessible = true }.getBoolean(table)
+        val hitCost = if (verifyMemoizedDecisions) 1 else 0
 
         table.inFile(file) {
             table.signatureByDeclaration(fn, compatibleMode = false, recordInSignatureClashDetector = false)
             val after1 = mangler.exportedCalls
             table.signatureByDeclaration(fn, compatibleMode = false, recordInSignatureClashDetector = false)
-            assertEquals(after1, mangler.exportedCalls)   // memo hit: no second walk
+            assertEquals(after1 + hitCost, mangler.exportedCalls)   // memo hit: no *new* decision, only the -ea recheck
+            val afterHit = mangler.exportedCalls
             table.signatureByDeclaration(fn, compatibleMode = true, recordInSignatureClashDetector = false)
             val after2 = mangler.exportedCalls
-            assertTrue(after2 > after1)                   // other mode: its own walk
+            assertTrue(after2 > afterHit)                          // other mode: its own walk
             table.signatureByDeclaration(fn, compatibleMode = true, recordInSignatureClashDetector = false)
-            assertEquals(after2, mangler.exportedCalls)   // and its own memo
+            assertEquals(after2 + hitCost, mangler.exportedCalls)   // and its own memo, same -ea rule
         }
     }
 
     @Test
     fun cinteropDecisionIsMemoized() {
-        // No production seam for this one (a protected override point would exist only
-        // for the test): observe the confined cache directly via reflection, matching
-        // Task 1's approach. getOrPut consulting the map is stdlib-guaranteed; the
-        // call-counting proof of the shared memo idiom is carried by the export spy above.
+        // No production seam for this one (a protected override point would exist only for the
+        // test): observe the confined cache directly via reflection. Population is a direct
+        // get-then-put on miss; the call-counting proof of the shared memo idiom is carried by
+        // the export spy above.
         val global = KonanGlobalDeclarationTable(null)
         val table = KonanDeclarationTable(global)
         val (file, fn) = createFunctionFixture()

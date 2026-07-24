@@ -64,8 +64,11 @@ abstract class DeclarationTable<GDT : GlobalDeclarationTable>(val globalDeclarat
         signatureByDeclaration(declaration, compatibleMode, recordInSignatureClashDetector = false)
     }
 
-    // Valid: table lifetime ⊆ serialization/FO-linking window; declarations are not
-    // mutated there (TopLevelPhases.kt call order).
+    // With -ea, verifyMemoizedDecisions recomputes on every cache hit (below), restoring
+    // pre-memoization cost; with assertions off, hits are a single HashMap lookup.
+    private val verifyMemoizedDecisions = javaClass.desiredAssertionStatus()
+
+    // Table lifetime ⊆ serialization/FO-linking window (TopLevelPhases.kt); verified under -ea below.
     private val exportedCacheCompatible = HashMap<IrDeclaration, Boolean>()
     private val exportedCacheNonCompatible = HashMap<IrDeclaration, Boolean>()
 
@@ -74,9 +77,19 @@ abstract class DeclarationTable<GDT : GlobalDeclarationTable>(val globalDeclarat
 
     private fun IrDeclaration.shouldHaveLocalSignature(compatibleMode: Boolean): Boolean {
         val cache = if (compatibleMode) exportedCacheCompatible else exportedCacheNonCompatible
-        return !cache.getOrPut(this) {
-            with(mangler) { this@shouldHaveLocalSignature.isExported(compatibleMode) }
+        val cached = cache[this]
+        val isExported = if (cached != null) {
+            if (verifyMemoizedDecisions) {
+                val fresh = with(mangler) { this@shouldHaveLocalSignature.isExported(compatibleMode) }
+                check(fresh == cached) {
+                    "isExported changed for ${this@shouldHaveLocalSignature.render()} during table lifetime (compatibleMode=$compatibleMode)"
+                }
+            }
+            cached
+        } else {
+            with(mangler) { this@shouldHaveLocalSignature.isExported(compatibleMode) }.also { cache[this] = it }
         }
+        return !isExported
     }
 
     protected open fun tryComputeBackendSpecificSignature(declaration: IrDeclaration): IdSignature? = null
