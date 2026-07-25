@@ -15,7 +15,13 @@ package org.jetbrains.kotlin.backend.konan.driver.phases
  * at the same stage — the same "lowering synchronization point" the driver already uses between chunks.
  */
 internal object ParallelLowering {
-    val threads: Int = System.getProperty("kotlin.native.parallelLowering")?.toIntOrNull() ?: 1
+    private val setting: String? = System.getProperty("kotlin.native.parallelLowering")
+
+    /** Worker count; `threads=1` still takes the segmented path, which isolates the cost/effect of the
+     *  barriers from the effect of concurrency. */
+    val threads: Int = setting?.toIntOrNull()?.coerceAtLeast(1) ?: 0
+
+    val enabled: Boolean = setting != null
 
     private val allowedPasses: Set<String>? =
             System.getProperty("kotlin.native.parallelLowering.passes")

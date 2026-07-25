@@ -54,7 +54,7 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(
         modules: List<IrModuleFragment>,
         performanceManager: PerformanceManager?,
 ) {
-    if (ParallelLowering.threads > 1) {
+    if (ParallelLowering.enabled) {
         runLoweringsFileParallel(lowerings, modules)
         return
     }
