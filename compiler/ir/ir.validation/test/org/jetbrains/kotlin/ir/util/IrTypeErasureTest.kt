@@ -96,15 +96,19 @@ class IrTypeErasureTest {
 
     @Test
     fun `types with nothing to erase are returned unchanged`() {
-        for (type in nothingToErase) {
-            assertSame(type, type.eraseTypeParameters(), "expected the receiver back for ${type.render()}")
+        val samples = nothingToErase
+        for (index in samples.indices) {
+            val type = samples[index]
+            assertSame(type, type.eraseTypeParameters(), "expected the receiver back for sample $index")
         }
     }
 
     @Test
     fun `erasure agrees with the eager rebuild it replaced`() {
-        for (type in nothingToErase + somethingToErase) {
-            assertEquals(type.eagerlyErased(), type.eraseTypeParameters(), "erasure differs for ${type.render()}")
+        val samples = nothingToErase + somethingToErase
+        for (index in samples.indices) {
+            val type = samples[index]
+            assertEquals(type.eagerlyErased(), type.eraseTypeParameters(), "erasure differs for sample $index")
         }
     }
 

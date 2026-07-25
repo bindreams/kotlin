@@ -3,6 +3,7 @@ plugins {
     id("test-federation-convention")
     id("com.autonomousapps.dependency-analysis")
     kotlin("jvm")
+    id("test-inputs-check-v2")
 }
 
 dependencies {
@@ -22,6 +23,7 @@ dependencies {
     api(project(":native:base"))
 
     testImplementation(kotlinTest("junit"))
+    testImplementation(project(":core:util.runtime"))
 }
 
 optInToUnsafeDuringIrConstructionAPI()

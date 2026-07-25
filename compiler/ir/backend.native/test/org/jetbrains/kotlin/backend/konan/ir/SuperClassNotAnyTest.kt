@@ -102,5 +102,5 @@ class SuperClassNotAnyTest {
 
     /** `atMostOne`'s own failure, so the expected message is never spelled out here. */
     private fun List<Int>.atMostOneForComparison(): Int? =
-        org.jetbrains.kotlin.utils.atMostOne { it > 0 }
+        atMostOne { it > 0 }
 }
