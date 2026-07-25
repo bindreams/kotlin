@@ -1,0 +1,160 @@
+/*
+ * Copyright 2010-2026 JetBrains s.r.o. and Kotlin Programming Language contributors.
+ * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
+ */
+
+package org.jetbrains.kotlin.backend.konan.driver.phases
+
+import org.jetbrains.kotlin.descriptors.ClassKind
+import org.jetbrains.kotlin.ir.IrElement
+import org.jetbrains.kotlin.ir.declarations.*
+import org.jetbrains.kotlin.ir.expressions.*
+import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
+import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * S4 exploration prototype (assignment finding #16/#49): a per-file construct index that lets tail lowerings
+ * skip whole files that provably contain none of their target constructs.
+ *
+ * Entirely inert unless the `KONAN_S4` environment variable is set:
+ *  - `count` — build the index, count would-be skips, and *still run every pass* (observation-equivalent;
+ *    this is the sparsity measurement). Also re-derives the index at each gated pass and reports how often
+ *    the cached index is stale — the empirical soundness check for "no earlier pass creates this construct".
+ *  - `skip`  — build the index and actually skip the gated (pass, file) pairs.
+ * Statistics are appended to the file named by `KONAN_S4_STATS` (default `konan-s4-stats.txt`) on JVM exit.
+ */
+internal object S4 {
+    enum class Mode { OFF, COUNT, SKIP }
+
+    val mode: Mode = when (System.getenv("KONAN_S4")?.lowercase()) {
+        "count" -> Mode.COUNT
+        "skip" -> Mode.SKIP
+        else -> Mode.OFF
+    }
+
+    // Feature bits. Each is a purely syntactic property of a file's IR, derivable in one traversal.
+    const val TAILREC = 1 shl 0
+    const val ENUM_DECL = 1 shl 1
+    const val ENUM_USE = 1 shl 2
+    const val DATA_CLASS = 1 shl 3
+    const val INNER_CLASS = 1 shl 4
+    const val DELEGATED_PROPERTY = 1 shl 5
+    const val TRY_FINALLY = 1 shl 6
+    const val SUSPEND = 1 shl 7
+    const val VARARG = 1 shl 8
+    const val STRING_CONCAT = 1 shl 9
+    const val LOCAL_DECL = 1 shl 10
+
+    /** phase name -> the feature a file must have for the phase to have anything to do. */
+    val gated: Map<String, Int> = mapOf(
+            "Tailrec" to TAILREC,
+            "EnumConstructors" to ENUM_DECL,
+            "Enums" to ENUM_DECL,
+            "EnumUsage" to ENUM_USE,
+            "DataClasses" to DATA_CLASS,
+            "InnerClasses" to INNER_CLASS,
+            "DelegatedPropertyOptimization" to DELEGATED_PROPERTY,
+            "FinallyBlocks" to TRY_FINALLY,
+            "Coroutines" to SUSPEND,
+            "CoroutinesLivenessAnalysis" to SUSPEND,
+            "CoroutinesLivenessAnalysisFallback" to SUSPEND,
+            "Vararg" to VARARG,
+            "FlattenStringConcatenationLowering" to STRING_CONCAT,
+            "StringConcatenation" to STRING_CONCAT,
+            "LocalFunctions" to LOCAL_DECL,
+    )
+
+    private class Counters {
+        val ran = AtomicLong()
+        val skippable = AtomicLong()
+        val stale = AtomicLong()
+    }
+
+    private val counters = ConcurrentHashMap<String, Counters>()
+    private val filesIndexed = AtomicLong()
+    private val indexNanos = AtomicLong()
+
+    private fun counters(name: String) = counters.computeIfAbsent(name) { Counters() }
+
+    fun record(name: String, skippable: Boolean, stale: Boolean) {
+        val c = counters(name)
+        if (skippable) c.skippable.incrementAndGet() else c.ran.incrementAndGet()
+        if (stale) c.stale.incrementAndGet()
+    }
+
+    /** One traversal of [file]; returns the OR of every feature bit present. */
+    fun index(file: IrFile): Int {
+        val start = System.nanoTime()
+        val features = indexUnaccounted(file)
+        indexNanos.addAndGet(System.nanoTime() - start)
+        filesIndexed.incrementAndGet()
+        return features
+    }
+
+    /** Same traversal, excluded from the cost accounting — used by the count-mode staleness check. */
+    fun indexUnaccounted(file: IrFile): Int = FeatureVisitor().also { file.acceptChildrenVoid(it) }.features
+
+    private class FeatureVisitor : IrVisitorVoid() {
+        var features = 0
+        private var inBody = false
+
+        override fun visitElement(element: IrElement) {
+            when (element) {
+                is IrClass -> {
+                    if (element.kind == ClassKind.ENUM_CLASS) features = features or ENUM_DECL
+                    if (element.isData) features = features or DATA_CLASS
+                    if (element.isInner) features = features or INNER_CLASS
+                    if (inBody) features = features or LOCAL_DECL
+                }
+                is IrSimpleFunction -> {
+                    if (element.isTailrec) features = features or TAILREC
+                    if (element.isSuspend) features = features or SUSPEND
+                    if (inBody) features = features or LOCAL_DECL
+                }
+                is IrProperty -> if (element.isDelegated) features = features or DELEGATED_PROPERTY
+                is IrLocalDelegatedProperty -> {
+                    features = features or DELEGATED_PROPERTY or LOCAL_DECL
+                }
+                is IrEnumEntry -> features = features or ENUM_DECL
+                is IrValueParameter -> if (element.varargElementType != null) features = features or VARARG
+                is IrGetEnumValue -> features = features or ENUM_USE
+                is IrTry -> if (element.finallyExpression != null) features = features or TRY_FINALLY
+                is IrVararg -> features = features or VARARG
+                is IrStringConcatenation -> features = features or STRING_CONCAT
+                is IrFunctionExpression -> features = features or LOCAL_DECL
+                is IrSuspensionPoint -> features = features or SUSPEND
+                else -> {}
+            }
+            if (element is IrBody && !inBody) {
+                inBody = true
+                element.acceptChildrenVoid(this)
+                inBody = false
+            } else {
+                element.acceptChildrenVoid(this)
+            }
+        }
+    }
+
+    private val installed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun installReporter() {
+        if (mode == Mode.OFF || !installed.compareAndSet(false, true)) return
+        Runtime.getRuntime().addShutdownHook(Thread {
+            val out = File(System.getenv("KONAN_S4_STATS") ?: "konan-s4-stats.txt")
+            val sb = StringBuilder()
+            sb.append("# S4 mode=$mode filesIndexed=${filesIndexed.get()} indexMs=${indexNanos.get() / 1_000_000}\n")
+            sb.append("# pass\tran\tskippable\tstale\tskippable%\n")
+            for ((name, c) in counters.entries.sortedBy { it.key }) {
+                val ran = c.ran.get()
+                val skip = c.skippable.get()
+                val total = ran + skip
+                val pct = if (total == 0L) 0.0 else 100.0 * skip / total
+                sb.append("$name\t$ran\t$skip\t${c.stale.get()}\t${String.format(java.util.Locale.ROOT, "%.2f", pct)}\n")
+            }
+            out.appendText(sb.toString())
+        })
+    }
+}

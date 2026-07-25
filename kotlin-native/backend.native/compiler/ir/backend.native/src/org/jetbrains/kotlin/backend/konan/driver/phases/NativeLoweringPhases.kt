@@ -49,12 +49,27 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(
         modules: List<IrModuleFragment>,
         performanceManager: PerformanceManager?,
 ) {
+    // S4 exploration prototype: inert unless the KONAN_S4 environment variable is set. See S4FileFeatureIndex.kt.
+    val s4Active = S4.mode != S4.Mode.OFF && lowerings.any { S4.gated.containsKey(it.name) }
+    if (s4Active) S4.installReporter()
     for (module in modules) {
         for (file in module.files) {
             context.fileLowerState = FileLowerState()
+            val features = if (s4Active) S4.index(file) else 0
             lowerings.fold(file) { loweredFile, lowering ->
                 performanceManager.tryMeasureDynamicPhaseTime(lowering.name, PhaseType.IrLowering) {
-                    runPhase(lowering, loweredFile)
+                    val required = if (s4Active) S4.gated[lowering.name] else null
+                    if (required == null) {
+                        runPhase(lowering, loweredFile)
+                    } else {
+                        val present = (features and required) != 0
+                        // COUNT mode re-derives the index right here: if the construct is present now but was
+                        // absent when the file was indexed, an earlier pass created it and skipping would be unsound.
+                        val stale = S4.mode == S4.Mode.COUNT && !present &&
+                                (S4.indexUnaccounted(loweredFile) and required) != 0
+                        S4.record(lowering.name, skippable = !present, stale = stale)
+                        if (!present && S4.mode == S4.Mode.SKIP) loweredFile else runPhase(lowering, loweredFile)
+                    }
                 }
             }
         }
