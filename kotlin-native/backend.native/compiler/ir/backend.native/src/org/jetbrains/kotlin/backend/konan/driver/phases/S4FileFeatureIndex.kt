@@ -71,8 +71,19 @@ internal object S4 {
     const val FUNCTION_REF = 1 shl 16
     const val PROPERTY_REF = 1 shl 17
 
+    /**
+     * The gates that need no index maintenance: on the Ktor world every one of them showed **zero** stale
+     * (pass, file) pairs, i.e. no earlier pass ever introduced their construct. `KONAN_S4_GATES=safe`
+     * (the default) uses only these, so the prototype is sound without a produced-feature table.
+     */
+    private val GATES_SAFE = setOf(
+            "Tailrec", "EnumConstructors", "Enums", "InnerClasses", "DelegatedPropertyOptimization",
+            "FinallyBlocks", "Coroutines", "CoroutinesLivenessAnalysis", "CoroutinesLivenessAnalysisFallback",
+            "StripTypeAliasDeclarations", "SpecialObjCValidation", "ForLoops", "PropertyReference",
+    )
+
     /** phase name -> the feature a file must have for the phase to have anything to do. */
-    val gated: Map<String, Int> = mapOf(
+    private val ALL_GATES: Map<String, Int> = mapOf(
             "Tailrec" to TAILREC,
             "EnumConstructors" to ENUM_DECL,
             "Enums" to ENUM_DECL,
@@ -106,6 +117,11 @@ internal object S4 {
             "InventNamesForLocalClasses" to (LOCAL_DECL or OBJECT or FUNCTION_REF or PROPERTY_REF),
             "InventNamesForLocalFunctions" to LOCAL_DECL,
     )
+
+    /** `KONAN_S4_GATES=all` measures every gate (needs the produced-feature table); `safe` is the default. */
+    val gated: Map<String, Int> =
+            if (System.getenv("KONAN_S4_GATES")?.lowercase() == "all") ALL_GATES
+            else ALL_GATES.filterKeys { it in GATES_SAFE }
 
     /**
      * Which feature bits a pass can introduce into a file it runs on. The index is OR-ed with this after
