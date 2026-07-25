@@ -70,6 +70,7 @@ abstract class IrElementBase : IrElement {
     }
 
     internal fun <T : Any> setAttributeInternal(key: IrAttribute<*, T>, value: T?): T? {
+        if (CrossFileMutationDetector.enabled) CrossFileMutationDetector.reportAttributeWrite(this, key)
         val foundIndex = findAttributeIndex(key)
         val previousValue: T? = if (foundIndex >= 0) {
             @Suppress("UNCHECKED_CAST")
@@ -155,6 +156,7 @@ abstract class IrElementBase : IrElement {
 
     internal fun copyAttributesFrom(other: IrElementBase, includeAll: Boolean) {
         val srcAttributes = other._attributes ?: return
+        if (CrossFileMutationDetector.enabled) CrossFileMutationDetector.reportAttributeCopy(this)
         var dstAttributes = _attributes
         val mergedAttributes = IdentityHashMap<IrAttribute<*, *>, Any?>((srcAttributes.size + (dstAttributes?.size ?: 0)) / 2)
 

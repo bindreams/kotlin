@@ -26,6 +26,7 @@ import org.jetbrains.kotlin.backend.konan.lower.*
 import org.jetbrains.kotlin.backend.konan.lower.InitializersLowering
 import org.jetbrains.kotlin.backend.konan.optimizations.NativeForLoopsLowering
 import org.jetbrains.kotlin.config.phaser.NamedCompilerPhase
+import org.jetbrains.kotlin.ir.CrossFileMutationDetector
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
 import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
@@ -52,11 +53,16 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(
     for (module in modules) {
         for (file in module.files) {
             context.fileLowerState = FileLowerState()
+            CrossFileMutationDetector.enterFile(file)
             lowerings.fold(file) { loweredFile, lowering ->
                 performanceManager.tryMeasureDynamicPhaseTime(lowering.name, PhaseType.IrLowering) {
-                    runPhase(lowering, loweredFile)
+                    CrossFileMutationDetector.beginPass(lowering.name)
+                    val result = runPhase(lowering, loweredFile)
+                    CrossFileMutationDetector.endPass()
+                    result
                 }
             }
+            CrossFileMutationDetector.exitFile()
         }
     }
 }

@@ -5,6 +5,7 @@
 
 package org.jetbrains.kotlin.ir.declarations
 
+import org.jetbrains.kotlin.ir.CrossFileMutationDetector
 import org.jetbrains.kotlin.ir.IrElementBase
 import org.jetbrains.kotlin.ir.util.render
 
@@ -23,6 +24,7 @@ abstract class IrDeclarationBase : IrElementBase(), IrDeclaration {
                     "Please assign it explicitly or use utility such as IrElement.patchDeclarationParents()."
         )
         set(value) {
+            if (CrossFileMutationDetector.enabled) CrossFileMutationDetector.reportParentWrite(this, value)
             _parent = value
         }
 }
