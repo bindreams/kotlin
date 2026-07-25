@@ -120,6 +120,10 @@ internal object S4 {
         val ran = AtomicLong()
         val skippable = AtomicLong()
         val stale = AtomicLong()
+        /** COUNT mode only: wall time the pass actually spent on files it *could* have skipped. This is the
+         *  work a skip removes, measured rather than extrapolated from a uniform-cost assumption. */
+        val nsSkippable = AtomicLong()
+        val nsRan = AtomicLong()
     }
 
     private val counters = ConcurrentHashMap<String, Counters>()
@@ -132,6 +136,11 @@ internal object S4 {
         val c = counters(name)
         if (skippable) c.skippable.incrementAndGet() else c.ran.incrementAndGet()
         if (stale) c.stale.incrementAndGet()
+    }
+
+    fun recordNanos(name: String, skippable: Boolean, nanos: Long) {
+        val c = counters(name)
+        if (skippable) c.nsSkippable.addAndGet(nanos) else c.nsRan.addAndGet(nanos)
     }
 
     /** One traversal of [file]; returns the OR of every feature bit present. */
@@ -213,7 +222,7 @@ internal object S4 {
                             .append(featureNames(e.value.get().toInt())).append('\n')
                 }
             }
-            sb.append("# pass\tran\tskippable\tstale\tskippable%\n")
+            sb.append("# pass\tran\tskippable\tstale\tskippable%\tmsOnSkippableFiles\tmsOnRunFiles\n")
             for (entry in counters.entries.sortedBy { it.key }) {
                 val c: Counters = entry.value
                 val ran: Long = c.ran.get()
@@ -222,7 +231,9 @@ internal object S4 {
                 val pct: Double = if (total == 0L) 0.0 else 100.0 * skip.toDouble() / total.toDouble()
                 sb.append(entry.key).append('\t').append(ran).append('\t').append(skip).append('\t')
                         .append(c.stale.get()).append('\t')
-                        .append(String.format(java.util.Locale.ROOT, "%.2f", pct)).append('\n')
+                        .append(String.format(java.util.Locale.ROOT, "%.2f", pct)).append('\t')
+                        .append(String.format(java.util.Locale.ROOT, "%.1f", c.nsSkippable.get() / 1e6)).append('\t')
+                        .append(String.format(java.util.Locale.ROOT, "%.1f", c.nsRan.get() / 1e6)).append('\n')
             }
             out.appendText(sb.toString())
         })
