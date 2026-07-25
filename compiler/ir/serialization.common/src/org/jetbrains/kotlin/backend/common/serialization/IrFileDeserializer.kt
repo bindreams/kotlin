@@ -60,21 +60,25 @@ class IrFileDeserializerImpl(
     override val symbolDeserializer: IrSymbolDeserializer,
     override val declarationDeserializer: IrDeclarationDeserializer,
 ) : IrFileDeserializer() {
-    override val reversedSignatureIndex = fileProto.declarationIdList.associateBy { symbolDeserializer.deserializeIdSignature(it) }
+    override val reversedSignatureIndex = DeserStats.timed(DeserStats.sigIndexNanos) {
+        fileProto.declarationIdList.associateBy { symbolDeserializer.deserializeIdSignature(it) }
+    }
 
-    private val callableIdToSignature = buildMap<CallableId, MutableList<IdSignature>> {
+    private val callableIdToSignature = DeserStats.timed(DeserStats.callableIdNanos) { buildMap<CallableId, MutableList<IdSignature>> {
         reversedSignatureIndex.keys.forEach { idSig ->
             if (idSig !is IdSignature.CommonSignature) return@forEach
             if (idSig.isClassSignature()) return@forEach
             val callableId = CallableId(idSig.packageFqName(), Name.identifier(idSig.declarationFqName))
             getOrPut(callableId) { mutableListOf() } += idSig
+            DeserStats.callableIdEntries.incrementAndGet()
         }
-    }
+    } }
 
     /** Once deserialized this property is set to `null`. */
     private var protoAnnotationsPendingDeserialization: List<ProtoAnnotation>? = fileProto.annotationList
 
     override fun deserializeDeclaration(idSig: IdSignature): IrDeclaration? {
+        DeserStats.noteFileDeserializedFrom(file)
         val proto = loadTopLevelDeclarationProto(idSig)
         if (!declarationDeserializer.deserializeTypeAliases && proto.declaratorCase == ProtoDeclaration.DeclaratorCase.IR_TYPE_ALIAS)
             return null
@@ -100,6 +104,7 @@ class IrFileDeserializerImpl(
     }
 
     override fun getAllMatchingSignatures(callableId: CallableId, signatureKind: IrDeserializer.TopLevelSymbolKind): List<IdSignature> {
+        DeserStats.getAllMatchingSignaturesCalls.incrementAndGet()
         val topLevelCallableSignature = callableIdToSignature[callableId] ?: return emptyList()
         return buildList {
             for (topLevelSignature in topLevelCallableSignature) {

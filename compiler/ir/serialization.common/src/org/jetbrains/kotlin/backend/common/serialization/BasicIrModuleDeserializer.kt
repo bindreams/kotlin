@@ -63,8 +63,9 @@ abstract class BasicIrModuleDeserializer(
     override val moduleFragment: IrModuleFragment = IrModuleFragmentImpl(moduleDescriptor)
 
     init {
+        DeserStats.modulesConstructed.incrementAndGet()
         val fileCount = ir.irFileCount
-        fileDeserializationStates = buildList {
+        fileDeserializationStates = DeserStats.timed(DeserStats.modInitNanos) { buildList {
             for (i in 0 until fileCount) {
                 val fileStream = ir.irFile(i).codedInputStream
                 val fileProto = ProtoFile.parseFrom(fileStream, ExtensionRegistryLite.getEmptyRegistry())
@@ -85,7 +86,7 @@ abstract class BasicIrModuleDeserializer(
                 if (!strategyResolver(file.fileEntry.name).onDemand)
                     moduleFragment.files.add(file)
             }
-        }
+        } }
     }
 
     override fun referenceSimpleFunctionByLocalSignature(file: IrFile, idSignature: IdSignature): IrSimpleFunctionSymbol =
@@ -102,6 +103,10 @@ abstract class BasicIrModuleDeserializer(
     override fun tryDeserializeIrSymbol(idSig: IdSignature, symbolKind: BinarySymbolData.SymbolKind): IrSymbol? {
         val topLevelSignature = idSig.topLevelSignature()
         val fileLocalDeserializationState = moduleReversedFileIndex[topLevelSignature] ?: return null
+
+        DeserStats.symbolQueries.incrementAndGet()
+        DeserStats.noteSigQueried(topLevelSignature)
+        DeserStats.noteFileQueried(fileLocalDeserializationState)
 
         fileLocalDeserializationState.addIdSignature(topLevelSignature)
         moduleDeserializationState.enqueueFile(fileLocalDeserializationState)
@@ -141,6 +146,9 @@ abstract class BasicIrModuleDeserializer(
         fileToDeserializerMap[file] = fileDeserializationState.fileDeserializer
 
         val topLevelDeclarations = fileDeserializationState.fileDeserializer.reversedSignatureIndex.keys
+        DeserStats.filesConstructed.incrementAndGet()
+        DeserStats.sigsIndexed.addAndGet(topLevelDeclarations.size.toLong())
+        if (fileStrategy.theWholeWorld) DeserStats.filesWholeWorld.incrementAndGet()
         topLevelDeclarations.forEach {
             moduleReversedFileIndex.putIfAbsent(it, fileDeserializationState) // TODO Why not simple put?
         }

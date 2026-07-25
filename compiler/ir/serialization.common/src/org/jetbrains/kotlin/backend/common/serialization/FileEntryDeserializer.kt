@@ -16,8 +16,8 @@ class FileEntryDeserializer(private val irInterner: IrInterningService) {
 
     private val cache = mutableMapOf<ProtoCacheKey, IrFileEntry>()
 
-    fun fileEntry(libraryFile: IrLibraryFile, protoIndex: Int): IrFileEntry {
-        return cache.getOrPut(ProtoCacheKey(libraryFile, protoIndex)) {
+    fun fileEntry(libraryFile: IrLibraryFile, protoIndex: Int): IrFileEntry = DeserStats.timed(DeserStats.fileEntryNanos) {
+        cache.getOrPut(ProtoCacheKey(libraryFile, protoIndex)) {
             val protoFileEntry = libraryFile.fileEntry(protoIndex) ?: error("Invalid KLib: cannot read file entry by its index")
             libraryFile.deserializeFileEntry(protoFileEntry)
         }
