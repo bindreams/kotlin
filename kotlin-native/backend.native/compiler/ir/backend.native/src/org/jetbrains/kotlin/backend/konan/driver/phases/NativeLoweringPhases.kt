@@ -81,6 +81,15 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(
                                     (S4.indexUnaccounted(loweredFile) and required) != 0
                             S4.record(lowering.name, skippable = !present, stale = stale)
                             skip = !present && S4.mode == S4.Mode.SKIP
+                            if (S4.mode == S4.Mode.COUNT) {
+                                // Time the pass on files it *could* have skipped: the work a skip removes,
+                                // measured instead of extrapolated from a uniform-per-file cost assumption.
+                                val t0 = System.nanoTime()
+                                val out = runPhase(lowering, loweredFile)
+                                S4.recordNanos(lowering.name, !present, System.nanoTime() - t0)
+                                S4.producedBy[lowering.name]?.let { bits -> features = features or bits }
+                                return@tryMeasureDynamicPhaseTime out
+                            }
                         }
                         if (skip) loweredFile else runPhase(lowering, loweredFile).also {
                             if (s4Active) S4.producedBy[lowering.name]?.let { bits -> features = features or bits }
