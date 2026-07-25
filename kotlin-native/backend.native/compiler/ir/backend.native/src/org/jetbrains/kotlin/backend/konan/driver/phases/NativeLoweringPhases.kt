@@ -69,16 +69,21 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(
                         out
                     } else {
                         val required = if (s4Active) S4.gated[lowering.name] else null
+                        val skip: Boolean
                         if (required == null) {
-                            runPhase(lowering, loweredFile)
+                            skip = false
                         } else {
                             val present = (features and required) != 0
-                            // COUNT re-derives the index here: if the construct is present now but was absent when
-                            // the file was indexed, an earlier pass created it and skipping would be unsound.
+                            // COUNT re-derives the index here: if the construct is present now but was absent in
+                            // the maintained index, the produced-feature table is incomplete and skipping would
+                            // be unsound. A correct table drives this counter to zero.
                             val stale = S4.mode == S4.Mode.COUNT && !present &&
                                     (S4.indexUnaccounted(loweredFile) and required) != 0
                             S4.record(lowering.name, skippable = !present, stale = stale)
-                            if (!present && S4.mode == S4.Mode.SKIP) loweredFile else runPhase(lowering, loweredFile)
+                            skip = !present && S4.mode == S4.Mode.SKIP
+                        }
+                        if (skip) loweredFile else runPhase(lowering, loweredFile).also {
+                            if (s4Active) S4.producedBy[lowering.name]?.let { bits -> features = features or bits }
                         }
                     }
                 }

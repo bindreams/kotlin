@@ -76,17 +76,23 @@ internal object S4 {
             "Tailrec" to TAILREC,
             "EnumConstructors" to ENUM_DECL,
             "Enums" to ENUM_DECL,
-            "EnumUsage" to ENUM_USE,
-            "DataClasses" to DATA_CLASS,
             "InnerClasses" to INNER_CLASS,
             "DelegatedPropertyOptimization" to DELEGATED_PROPERTY,
             "FinallyBlocks" to TRY_FINALLY,
             "Coroutines" to SUSPEND,
             "CoroutinesLivenessAnalysis" to SUSPEND,
             "CoroutinesLivenessAnalysisFallback" to SUSPEND,
-            "Vararg" to VARARG,
-            "FlattenStringConcatenationLowering" to STRING_CONCAT,
             "StringConcatenation" to STRING_CONCAT,
+            // Deliberately NOT gated — reading each pass showed it also acts on declarations owned by *other*
+            // files, which a file-local construct bitset cannot see:
+            //   Vararg      VarargInjectionLowering.visitFunctionAccess fills in omitted vararg arguments from
+            //               the *callee's* signature, so a file with no IrVararg still needs it.
+            //   EnumUsage   EnumUsageLowering.visitCall rewrites enumValues/valueOf/entries intrinsic calls,
+            //               which need neither an IrGetEnumValue nor a local enum class.
+            //   FlattenStringConcatenation  also folds String.plus and toString() call chains, not just
+            //               IrStringConcatenation nodes.
+            //   DataClasses DataClassOperatorsLowering keys off two irBuiltIns intrinsic symbols, not IrClass.isData;
+            //               `isData` is only a plausible superset, and plausible is not proven.
             "LocalFunctions" to LOCAL_DECL,
             // Second batch, same discipline: each pass's `lower` entry point acts only on the node kinds below.
             "StripTypeAliasDeclarations" to TYPEALIAS,
@@ -100,6 +106,15 @@ internal object S4 {
             "InventNamesForLocalClasses" to (LOCAL_DECL or OBJECT or FUNCTION_REF or PROPERTY_REF),
             "InventNamesForLocalFunctions" to LOCAL_DECL,
     )
+
+    /**
+     * Which feature bits a pass can introduce into a file it runs on. The index is OR-ed with this after
+     * every pass that actually ran, which is what makes a once-per-file index sound across the whole tail.
+     * Seeded from the PRODUCE-mode probe on the Ktor world (`.tmp/claude/gang/member-1/probe/s4-produce.txt`);
+     * a production implementation must have these *declared* per pass and reviewed, not inferred from one
+     * workload — see the dossier's caveats.
+     */
+    val producedBy: Map<String, Int> = S4Produced.TABLE
 
     private class Counters {
         val ran = AtomicLong()
