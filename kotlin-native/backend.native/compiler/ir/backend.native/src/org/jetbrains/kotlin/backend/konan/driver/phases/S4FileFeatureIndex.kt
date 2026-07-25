@@ -47,6 +47,13 @@ internal object S4 {
     const val VARARG = 1 shl 8
     const val STRING_CONCAT = 1 shl 9
     const val LOCAL_DECL = 1 shl 10
+    const val TYPEALIAS = 1 shl 11
+    const val EXPRESSION_BODY = 1 shl 12
+    const val OBJECT = 1 shl 13
+    const val INLINED_BLOCK = 1 shl 14
+    const val LOOP = 1 shl 15
+    const val FUNCTION_REF = 1 shl 16
+    const val PROPERTY_REF = 1 shl 17
 
     /** phase name -> the feature a file must have for the phase to have anything to do. */
     val gated: Map<String, Int> = mapOf(
@@ -65,6 +72,17 @@ internal object S4 {
             "FlattenStringConcatenationLowering" to STRING_CONCAT,
             "StringConcatenation" to STRING_CONCAT,
             "LocalFunctions" to LOCAL_DECL,
+            // Second batch, same discipline: each pass's `lower` entry point acts only on the node kinds below.
+            "StripTypeAliasDeclarations" to TYPEALIAS,
+            "ExpressionBodyTransformer" to EXPRESSION_BODY,
+            "ObjectClasses" to OBJECT,
+            "SpecialObjCValidation" to INLINED_BLOCK,
+            "ForLoops" to LOOP,
+            "FunctionReference" to FUNCTION_REF,
+            "PropertyReference" to PROPERTY_REF,
+            // Names are invented for local classes, local objects and callable references.
+            "InventNamesForLocalClasses" to (LOCAL_DECL or OBJECT or FUNCTION_REF or PROPERTY_REF),
+            "InventNamesForLocalFunctions" to LOCAL_DECL,
     )
 
     private class Counters {
@@ -105,10 +123,21 @@ internal object S4 {
             when (element) {
                 is IrClass -> {
                     if (element.kind == ClassKind.ENUM_CLASS) features = features or ENUM_DECL
+                    if (element.kind == ClassKind.OBJECT) features = features or OBJECT
                     if (element.isData) features = features or DATA_CLASS
                     if (element.isInner) features = features or INNER_CLASS
                     if (inBody) features = features or LOCAL_DECL
                 }
+                is IrTypeAlias -> features = features or TYPEALIAS
+                is IrExpressionBody -> features = features or EXPRESSION_BODY
+                is IrGetObjectValue -> features = features or OBJECT
+                is IrInlinedFunctionBlock -> features = features or INLINED_BLOCK
+                is IrLoop -> features = features or LOOP
+                is IrRichFunctionReference -> features = features or FUNCTION_REF
+                is IrFunctionReference -> features = features or FUNCTION_REF
+                is IrRichPropertyReference -> features = features or PROPERTY_REF
+                is IrPropertyReference -> features = features or PROPERTY_REF
+                is IrLocalDelegatedPropertyReference -> features = features or PROPERTY_REF
                 is IrSimpleFunction -> {
                     if (element.isTailrec) features = features or TAILREC
                     if (element.isSuspend) features = features or SUSPEND
@@ -147,12 +176,15 @@ internal object S4 {
             val sb = StringBuilder()
             sb.append("# S4 mode=$mode filesIndexed=${filesIndexed.get()} indexMs=${indexNanos.get() / 1_000_000}\n")
             sb.append("# pass\tran\tskippable\tstale\tskippable%\n")
-            for ((name, c) in counters.entries.sortedBy { it.key }) {
-                val ran = c.ran.get()
-                val skip = c.skippable.get()
-                val total = ran + skip
-                val pct = if (total == 0L) 0.0 else 100.0 * skip / total
-                sb.append("$name\t$ran\t$skip\t${c.stale.get()}\t${String.format(java.util.Locale.ROOT, "%.2f", pct)}\n")
+            for (entry in counters.entries.sortedBy { it.key }) {
+                val c: Counters = entry.value
+                val ran: Long = c.ran.get()
+                val skip: Long = c.skippable.get()
+                val total: Long = ran + skip
+                val pct: Double = if (total == 0L) 0.0 else 100.0 * skip.toDouble() / total.toDouble()
+                sb.append(entry.key).append('\t').append(ran).append('\t').append(skip).append('\t')
+                        .append(c.stale.get()).append('\t')
+                        .append(String.format(java.util.Locale.ROOT, "%.2f", pct)).append('\n')
             }
             out.appendText(sb.toString())
         })
