@@ -125,6 +125,10 @@ private fun PhaseEngine<NativeGenerationState>.runLoweringsFileParallel(
             }
             executor.invokeAll(tasks)
             failure.get()?.let { throw it }
+            // The workers ran against copies, so fold their progress back: a later serial segment asserts
+            // (under -ea) that every declared prerequisite is in `alreadyDone`.
+            phaserState.alreadyDone.addAll(passes)
+            phaserState.phaseCount += passes.size * files.size
         }
     } finally {
         executor.shutdownNow()
