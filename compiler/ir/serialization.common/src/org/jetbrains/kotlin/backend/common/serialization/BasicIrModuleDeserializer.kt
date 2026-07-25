@@ -65,7 +65,7 @@ abstract class BasicIrModuleDeserializer(
     init {
         DeserStats.modulesConstructed.incrementAndGet()
         val fileCount = ir.irFileCount
-        fileDeserializationStates = DeserStats.timed(DeserStats.modInitNanos) { buildList {
+        fileDeserializationStates = DeserStats.modInit.time { buildList {
             for (i in 0 until fileCount) {
                 val fileStream = ir.irFile(i).codedInputStream
                 val fileProto = ProtoFile.parseFrom(fileStream, ExtensionRegistryLite.getEmptyRegistry())
@@ -124,7 +124,7 @@ abstract class BasicIrModuleDeserializer(
     ): FileDeserializationState {
         val fileStrategy = strategyResolver(file.fileEntry.name)
 
-        val fileDeserializationState = FileDeserializationStateImpl(
+        val fileDeserializationState = DeserStats.fileState.time { FileDeserializationStateImpl(
             linker,
             fileIndex,
             file,
@@ -141,7 +141,7 @@ abstract class BasicIrModuleDeserializer(
                 deserializeTypeAliases = deserializeTypeAliases,
             ),
             moduleDeserializer,
-        )
+        ) }
 
         fileToDeserializerMap[file] = fileDeserializationState.fileDeserializer
 

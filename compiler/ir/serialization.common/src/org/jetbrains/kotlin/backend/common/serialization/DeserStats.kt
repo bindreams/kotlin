@@ -24,11 +24,6 @@ internal object DeserStats {
     val getAllMatchingSignaturesCalls = AtomicLong()
     val symbolQueries = AtomicLong()
 
-    val modInitNanos = AtomicLong()
-    val fileEntryNanos = AtomicLong()
-    val sigIndexNanos = AtomicLong()
-    val callableIdNanos = AtomicLong()
-
     private val filesDeserializedFrom = Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
     private val filesQueried = Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
     private val topLevelSigsQueried = HashSet<Any>()
@@ -37,19 +32,43 @@ internal object DeserStats {
     fun noteFileQueried(state: Any) = synchronized(this) { filesQueried.add(state) }
     fun noteSigQueried(sig: Any) = synchronized(this) { topLevelSigsQueried.add(sig) }
 
-    inline fun <T> timed(counter: AtomicLong, body: () -> T): T {
-        val start = System.nanoTime()
-        try {
-            return body()
-        } finally {
-            counter.addAndGet(System.nanoTime() - start)
+    /**
+     * Accumulates *inclusive* time, counting only the outermost entry. Module-deserializer init is recursive
+     * (deserializing a signature can create the deserializer for another module, whose init runs inside this
+     * one), so a naive accumulator sums each nesting level and overshoots wall time by the nesting depth.
+     */
+    class Timer {
+        // public (within this internal object) so the inline `time` below may touch them
+        val nanos = AtomicLong()
+        val calls = AtomicLong()
+        val depth: ThreadLocal<IntArray> = ThreadLocal.withInitial { IntArray(1) }
+
+        inline fun <T> time(body: () -> T): T {
+            calls.incrementAndGet()
+            val d = depth.get()
+            val outermost = d[0] == 0
+            d[0]++
+            val start = if (outermost) System.nanoTime() else 0L
+            try {
+                return body()
+            } finally {
+                d[0]--
+                if (outermost) nanos.addAndGet(System.nanoTime() - start)
+            }
         }
+
+        override fun toString(): String = "%.1fms/%dcalls".format(nanos.get() / 1e6, calls.get())
     }
+
+    val modInit = Timer()
+    val fileEntry = Timer()
+    val sigIndex = Timer()
+    val callableId = Timer()
+    val fileState = Timer()
 
     init {
         Runtime.getRuntime().addShutdownHook(Thread {
             synchronized(this) {
-                fun ms(a: AtomicLong) = "%.1f".format(a.get() / 1e6)
                 System.err.println(
                     "DESER_STATS " +
                             "modules=${modulesConstructed.get()} " +
@@ -62,10 +81,11 @@ internal object DeserStats {
                             "symbolQueries=${symbolQueries.get()} " +
                             "callableIdEntries=${callableIdEntries.get()} " +
                             "getAllMatchingSignaturesCalls=${getAllMatchingSignaturesCalls.get()} " +
-                            "modInitMs=${ms(modInitNanos)} " +
-                            "fileEntryMs=${ms(fileEntryNanos)} " +
-                            "sigIndexMs=${ms(sigIndexNanos)} " +
-                            "callableIdMs=${ms(callableIdNanos)}"
+                            "modInit=$modInit " +
+                            "fileState=$fileState " +
+                            "sigIndex=$sigIndex " +
+                            "callableId=$callableId " +
+                            "fileEntry=$fileEntry"
                 )
             }
         })

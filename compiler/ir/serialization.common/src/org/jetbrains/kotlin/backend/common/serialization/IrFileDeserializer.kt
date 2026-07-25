@@ -60,11 +60,11 @@ class IrFileDeserializerImpl(
     override val symbolDeserializer: IrSymbolDeserializer,
     override val declarationDeserializer: IrDeclarationDeserializer,
 ) : IrFileDeserializer() {
-    override val reversedSignatureIndex = DeserStats.timed(DeserStats.sigIndexNanos) {
+    override val reversedSignatureIndex = DeserStats.sigIndex.time {
         fileProto.declarationIdList.associateBy { symbolDeserializer.deserializeIdSignature(it) }
     }
 
-    private val callableIdToSignature = DeserStats.timed(DeserStats.callableIdNanos) { buildMap<CallableId, MutableList<IdSignature>> {
+    private val callableIdToSignature = DeserStats.callableId.time { buildMap<CallableId, MutableList<IdSignature>> {
         reversedSignatureIndex.keys.forEach { idSig ->
             if (idSig !is IdSignature.CommonSignature) return@forEach
             if (idSig.isClassSignature()) return@forEach
