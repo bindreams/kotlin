@@ -91,7 +91,13 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(
                                 return@tryMeasureDynamicPhaseTime out
                             }
                         }
-                        if (skip) loweredFile else runPhase(lowering, loweredFile).also {
+                        if (skip) {
+                            // A skipped pass is vacuously done for this file, so it must still satisfy the
+                            // prerequisites of later phases — `NamedCompilerPhase.invoke` asserts
+                            // `alreadyDone.containsAll(prerequisite)` under -ea, which K/N's launcher enables.
+                            phaserState.alreadyDone.add(lowering)
+                            loweredFile
+                        } else runPhase(lowering, loweredFile).also {
                             if (s4Active) S4.producedBy[lowering.name]?.let { bits -> features = features or bits }
                         }
                     }
