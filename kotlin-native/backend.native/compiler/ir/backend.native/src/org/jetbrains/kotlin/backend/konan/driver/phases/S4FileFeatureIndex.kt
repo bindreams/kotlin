@@ -27,12 +27,28 @@ import java.util.concurrent.atomic.AtomicLong
  * Statistics are appended to the file named by `KONAN_S4_STATS` (default `konan-s4-stats.txt`) on JVM exit.
  */
 internal object S4 {
-    enum class Mode { OFF, COUNT, SKIP }
+    enum class Mode { OFF, COUNT, PRODUCE, SKIP }
 
     val mode: Mode = when (System.getenv("KONAN_S4")?.lowercase()) {
         "count" -> Mode.COUNT
+        "produce" -> Mode.PRODUCE
         "skip" -> Mode.SKIP
         else -> Mode.OFF
+    }
+
+    /** PRODUCE mode: which feature bits each pass was observed to introduce into a file it ran on. */
+    private val produced = ConcurrentHashMap<String, AtomicLong>()
+
+    fun recordProduced(name: String, bits: Int) {
+        if (bits == 0) return
+        produced.computeIfAbsent(name) { AtomicLong() }.accumulateAndGet(bits.toLong()) { a, b -> a or b }
+    }
+
+    fun featureNames(bits: Int): String {
+        val names = listOf("TAILREC", "ENUM_DECL", "ENUM_USE", "DATA_CLASS", "INNER_CLASS", "DELEGATED_PROPERTY",
+                "TRY_FINALLY", "SUSPEND", "VARARG", "STRING_CONCAT", "LOCAL_DECL", "TYPEALIAS", "EXPRESSION_BODY",
+                "OBJECT", "INLINED_BLOCK", "LOOP", "FUNCTION_REF", "PROPERTY_REF")
+        return names.filterIndexed { i, _ -> (bits shr i) and 1 == 1 }.joinToString(",")
     }
 
     // Feature bits. Each is a purely syntactic property of a file's IR, derivable in one traversal.
@@ -175,6 +191,13 @@ internal object S4 {
             val out = File(System.getenv("KONAN_S4_STATS") ?: "konan-s4-stats.txt")
             val sb = StringBuilder()
             sb.append("# S4 mode=$mode filesIndexed=${filesIndexed.get()} indexMs=${indexNanos.get() / 1_000_000}\n")
+            if (mode == Mode.PRODUCE) {
+                sb.append("# producer table: pass -> feature bits it was observed to introduce\n")
+                for (e in produced.entries.sortedBy { it.key }) {
+                    sb.append("PRODUCES\t").append(e.key).append('\t')
+                            .append(featureNames(e.value.get().toInt())).append('\n')
+                }
+            }
             sb.append("# pass\tran\tskippable\tstale\tskippable%\n")
             for (entry in counters.entries.sortedBy { it.key }) {
                 val c: Counters = entry.value
