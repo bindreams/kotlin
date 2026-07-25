@@ -20,6 +20,8 @@ dependencies {
     implementation(project(":compiler:frontend.common-psi")) // required for error reporting
     api(project(":native:native.config"))
     api(project(":native:base"))
+
+    testImplementation(kotlinTest("junit"))
 }
 
 optInToUnsafeDuringIrConstructionAPI()

@@ -9,6 +9,8 @@ import org.jetbrains.kotlin.backend.konan.ir.getSuperClassNotAny
 import org.jetbrains.kotlin.backend.konan.ir.inlineClassRepresentation
 import org.jetbrains.kotlin.backend.konan.ir.isInlineClass
 import org.jetbrains.kotlin.ir.declarations.IrClass
+import org.jetbrains.kotlin.ir.declarations.IrDeclarationWithName
+import org.jetbrains.kotlin.ir.declarations.IrPackageFragment
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.symbols.IrClassifierSymbol
@@ -73,9 +75,31 @@ internal object IrTypeInlineClassesSupport : InlineClassesSupport<IrClass, IrTyp
 
     override fun hasInlineModifier(clazz: IrClass): Boolean = clazz.isInlineClass
 
+    private val nativePointedFqName = InteropFqNames.nativePointed.toSafe()
+    private val nativePointedShortName = Name.identifier(InteropFqNames.nativePointedName)
+
+    /**
+     * A class whose fully qualified name is [nativePointedFqName] necessarily has [nativePointedShortName] as its own
+     * name (`fqNameWhenAvailable` ends in `name`), so gating on the short name cannot change the answer — it only avoids
+     * building an FqName for every class on the chain.
+     */
+    private fun IrClass.isNativePointed(): Boolean =
+            fqNameIsAvailable() && name == nativePointedShortName && nativePointedFqName == fqNameWhenAvailable
+
+    /**
+     * `computeFqNameString`'s parent walk (`IrUtils.kt`) with the name-building left out: it reports the same
+     * availability and touches every `parent` on the way up, so a class with an uninitialized parent still fails here,
+     * matching the full-walk behaviour.
+     */
+    private fun IrDeclarationWithName.fqNameIsAvailable(): Boolean = when (val parent = this.parent) {
+        is IrDeclarationWithName -> parent.fqNameIsAvailable()
+        is IrPackageFragment -> true
+        else -> false
+    }
+
     override fun getNativePointedSuperclass(clazz: IrClass): IrClass? {
         var superClass: IrClass? = clazz
-        while (superClass != null && InteropFqNames.nativePointed.toSafe() != superClass.fqNameWhenAvailable)
+        while (superClass != null && !superClass.isNativePointed())
             superClass = superClass.getSuperClassNotAny()
         return superClass
     }

@@ -21,6 +21,7 @@ import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI
 import org.jetbrains.kotlin.ir.types.IdSignatureValues
 import org.jetbrains.kotlin.ir.types.IrSimpleType
+import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classifierOrFail
 import org.jetbrains.kotlin.ir.types.isAny
 import org.jetbrains.kotlin.ir.types.isMarkedNullable
@@ -40,8 +41,38 @@ fun IrClass.isUnit() = this.isClassTypeWithSignature(IdSignatureValues.unit)
 fun IrClass.isKotlinArray() = this.isClassTypeWithSignature(IdSignatureValues.array)
 
 val IrClass.superClasses get() = this.superTypes.map { it.classifierOrFail as IrClassSymbol }
+
+private fun IrType.superClassSymbol(): IrClassSymbol = this.classifierOrFail as IrClassSymbol
+
 @OptIn(UnsafeDuringIrConstructionAPI::class)
-fun IrClass.getSuperClassNotAny() = this.superClasses.map { it.owner }.atMostOne { !it.isInterface && !it.isAny() }
+private fun IrType.superClassOwner(): IrClass = this.superClassSymbol().owner
+
+private fun IrClass.isSuperClassNotAny(): Boolean = !this.isInterface && !this.isAny()
+
+/**
+ * Equivalent to `superClasses.map { it.owner }.atMostOne { !it.isInterface && !it.isAny() }`.
+ */
+@OptIn(UnsafeDuringIrConstructionAPI::class)
+fun IrClass.getSuperClassNotAny(): IrClass? {
+    // Resolve in the same whole-list stages that chain did — every classifier, then every owner, then the
+    // predicate — so malformed IR still fails at the same element and stage.
+    for (superType in this.superTypes) superType.superClassSymbol()
+    for (superType in this.superTypes) superType.superClassOwner()
+
+    var result: IrClass? = null
+    var matches = 0
+    for (superType in this.superTypes) {
+        val superClass = superType.superClassOwner()
+        if (superClass.isSuperClassNotAny()) {
+            if (matches == 0) result = superClass
+            matches++
+        }
+    }
+    // Ambiguity means malformed IR. Re-run the original chain so `atMostOne` stays the single source of the
+    // exception instead of this function duplicating its message.
+    if (matches > 1) return this.superClasses.map { it.owner }.atMostOne { it.isSuperClassNotAny() }
+    return result
+}
 
 fun IrClass.isNothing() = this.isClassTypeWithSignature(IdSignatureValues.nothing)
 

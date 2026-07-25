@@ -297,6 +297,8 @@ val IrDeclarationWithName.fqNameWithoutFileClassesWhenAvailable: FqName?
         return if (computeFqNameString(this, sb, this.parentButNotFileClasses)) FqName(sb.toString()) else null
     }
 
+// `IrTypeInlineClassesSupport.fqNameIsAvailable` (Kotlin/Native) duplicates this parent walk to answer
+// "would the name be available?" without building it; keep the two in sync.
 private fun computeFqNameString(declaration: IrDeclarationWithName, result: StringBuilder): Boolean =
     computeFqNameString(declaration, result, declaration.parent)
 
