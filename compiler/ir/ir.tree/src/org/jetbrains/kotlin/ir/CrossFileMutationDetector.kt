@@ -43,12 +43,15 @@ object CrossFileMutationDetector {
 
     private class Bucket {
         var writes: Long = 0
-        val targets = HashSet<String>()
+        val targets = HashSet<IrFile>()   // identity hashing; names are built only at dump time
         val samples = LinkedHashSet<String>()
     }
 
-    /** key = chunk | pass | kind | relation */
-    private val escapes = HashMap<String, Bucket>()
+    /** key = "chunk|pass" -> buckets indexed by `kind * RELATIONS.size + relation` */
+    private val escapes = HashMap<String, Array<Bucket?>>()
+
+    /** Buckets of the (chunk, pass) currently running; invalidated by [beginPass]/[endPass]. */
+    private var currentBuckets: Array<Bucket?>? = null
 
     /** key = chunk | file -> wall nanos spent lowering that file in that chunk */
     private val fileNanos = HashMap<String, Long>()
@@ -82,6 +85,7 @@ object CrossFileMutationDetector {
     fun beginPass(name: String) {
         if (!enabled) return
         currentPass = name
+        currentBuckets = null
         passStartNanos = System.nanoTime()
     }
 
@@ -91,6 +95,7 @@ object CrossFileMutationDetector {
         val key = "${currentChunk}|${currentPass}"
         passNanos[key] = (passNanos[key] ?: 0) + (System.nanoTime() - passStartNanos)
         currentPass = null
+        currentBuckets = null
     }
 
     // -- write hooks -----
@@ -98,43 +103,58 @@ object CrossFileMutationDetector {
     @JvmStatic
     fun reportAttributeWrite(owner: IrElementBase, key: IrAttribute<*, *>) {
         if (!enabled) return
-        record("attr", key.toString(), owner)
+        record(KIND_ATTR, key, owner)
     }
 
     @JvmStatic
     fun reportAttributeCopy(owner: IrElementBase) {
         if (!enabled) return
-        record("attrCopy", "*", owner)
+        record(KIND_ATTR_COPY, null, owner)
     }
 
     @JvmStatic
     fun reportParentWrite(declaration: IrDeclarationBase, newParent: IrDeclarationParent) {
         if (!enabled) return
-        record("parent", declaration.javaClass.simpleName, newParent)
+        record(KIND_PARENT, declaration, newParent)
     }
 
     // -- internals -----
 
-    private fun record(kind: String, detail: String, target: Any?) {
+    /**
+     * Hot path: runs on every IR attribute write and every reparenting in the whole compile, so it must not
+     * build a string or allocate unless the write actually escapes and a sample slot is still free.
+     */
+    private fun record(kind: Int, detail: Any?, target: Any?) {
         val here = currentFile ?: return
         val targetFile = fileOf(target)
         val relation = when {
             targetFile === here -> return
-            targetFile == null -> "unresolved"
-            targetFile.module === here.module -> "otherFileSameModule"
-            else -> "otherModule"
+            targetFile == null -> REL_UNRESOLVED
+            targetFile.module === here.module -> REL_OTHER_FILE
+            else -> REL_OTHER_MODULE
         }
-        val key = "$currentChunk|$currentPass|$kind|$relation"
         // Lowering is single-threaded today, but `setAttributeInternal` is a global choke point: guard the
         // maps so a stray writer from another thread cannot corrupt a census run.
         synchronized(escapes) {
-            val bucket = escapes.getOrPut(key) { Bucket() }
+            val buckets = currentBuckets ?: bucketsFor(currentChunk, currentPass).also { currentBuckets = it }
+            val slot = kind * RELATIONS.size + relation
+            val bucket = buckets[slot] ?: Bucket().also { buckets[slot] = it }
             bucket.writes++
-            if (targetFile != null) bucket.targets.add(fileKey(targetFile))
+            if (targetFile != null) bucket.targets.add(targetFile)
             if (bucket.samples.size < SAMPLES_PER_BUCKET) {
-                bucket.samples.add("$detail -> ${targetFile?.let(::fileKey) ?: describeUnresolved(target)}")
+                bucket.samples.add("${describeDetail(detail)} -> ${targetFile?.let(::fileKey) ?: describeUnresolved(target)}")
             }
         }
+    }
+
+    private fun bucketsFor(chunk: String?, pass: String?): Array<Bucket?> =
+            escapes.getOrPut("$chunk|$pass") { arrayOfNulls(KINDS.size * RELATIONS.size) }
+
+    private fun describeDetail(detail: Any?): String = when (detail) {
+        null -> "*"
+        is IrAttribute<*, *> -> detail.name ?: "<unnamed>"
+        is IrDeclarationBase -> detail.javaClass.simpleName
+        else -> detail.javaClass.simpleName
     }
 
     /** Null-safe walk to the owning file; never throws on a not-yet-initialized parent. */
@@ -171,12 +191,16 @@ object CrossFileMutationDetector {
         val out = File(dir, "census-$jvmId.tsv")
         out.printWriter().use { w ->
             w.println("#kind\tchunk\tpass\twriteKind\trelation\twrites\tdistinctTargetFiles\tsamples")
-            for ([key, bucket] in escapes.entries.sortedByDescending { it.value.writes }) {
-                val parts = key.split("|")
-                w.println(
-                    "ESCAPE\t${parts[0]}\t${parts[1]}\t${parts[2]}\t${parts[3]}\t" +
-                            "${bucket.writes}\t${bucket.targets.size}\t${bucket.samples.joinToString(" ;; ")}"
-                )
+            for ([key, buckets] in escapes) {
+                val parts = key.split("|", limit = 2)
+                for (slot in buckets.indices) {
+                    val bucket = buckets[slot] ?: continue
+                    w.println(
+                        "ESCAPE\t${parts[0]}\t${parts[1]}\t${KINDS[slot / RELATIONS.size]}\t" +
+                                "${RELATIONS[slot % RELATIONS.size]}\t${bucket.writes}\t${bucket.targets.size}\t" +
+                                bucket.samples.joinToString(" ;; ")
+                    )
+                }
             }
             w.println("#kind\tchunk\tfile\tnanos")
             for ([key, nanos] in fileNanos.entries.sortedByDescending { it.value }) {
@@ -192,4 +216,14 @@ object CrossFileMutationDetector {
     }
 
     private const val SAMPLES_PER_BUCKET = 6
+
+    private const val KIND_ATTR = 0
+    private const val KIND_ATTR_COPY = 1
+    private const val KIND_PARENT = 2
+    private val KINDS = arrayOf("attr", "attrCopy", "parent")
+
+    private const val REL_OTHER_FILE = 0
+    private const val REL_OTHER_MODULE = 1
+    private const val REL_UNRESOLVED = 2
+    private val RELATIONS = arrayOf("otherFileSameModule", "otherModule", "unresolved")
 }
