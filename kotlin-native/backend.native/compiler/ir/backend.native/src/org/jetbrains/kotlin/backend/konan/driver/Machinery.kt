@@ -27,7 +27,14 @@ internal interface NativeBackendPhaseContext : NativePhaseContext, ConfigChecks
 internal open class BasicNativeBackendPhaseContext(
         override val config: NativeSecondStageCompilationConfig,
 ) : NativeBackendPhaseContext {
-    override var inVerbosePhase = false
+    // Thread-local: NamedCompilerPhase.invoke writes this on every phase, and `runLowerings` may run phases
+    // on several threads at once.
+    private val inVerbosePhaseHolder = ThreadLocal.withInitial { false }
+    override var inVerbosePhase: Boolean
+        get() = inVerbosePhaseHolder.get()
+        set(value) {
+            inVerbosePhaseHolder.set(value)
+        }
 
     override val diagnosticReporter: IrDiagnosticReporter = KtDiagnosticReporterWithImplicitIrBasedContext(
             config.configuration.diagnosticsCollector,

@@ -41,6 +41,10 @@ import org.jetbrains.kotlin.util.PerformanceManager
 import org.jetbrains.kotlin.util.PhaseType
 import org.jetbrains.kotlin.util.tryMeasureDynamicPhaseTime
 import org.jetbrains.kotlin.utils.KotlinExceptionWithAttachments
+import java.util.IdentityHashMap
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 internal typealias LoweringList = List<NamedCompilerPhase<NativeGenerationState, IrFile, IrFile>>
 internal typealias ModuleLowering = NamedCompilerPhase<NativeGenerationState, IrModuleFragment, Unit>
@@ -50,6 +54,10 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(
         modules: List<IrModuleFragment>,
         performanceManager: PerformanceManager?,
 ) {
+    if (ParallelLowering.threads > 1) {
+        runLoweringsFileParallel(lowerings, modules)
+        return
+    }
     for (module in modules) {
         for (file in module.files) {
             context.fileLowerState = FileLowerState()
@@ -64,6 +72,62 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(
             }
             CrossFileMutationDetector.exitFile()
         }
+    }
+}
+
+/**
+ * Experimental: lower files concurrently, one task per file, with a barrier between eligible and ineligible
+ * runs of passes (see [ParallelLowering]). Per-lowering timings are not collected on this path.
+ */
+private fun PhaseEngine<NativeGenerationState>.runLoweringsFileParallel(
+        lowerings: LoweringList,
+        modules: List<IrModuleFragment>,
+) {
+    val files = modules.flatMap { it.files }
+    // One FileLowerState per file for the whole chunk: its counters drive invented names, so restarting them
+    // at a barrier would change generated names.
+    val fileStates = IdentityHashMap<IrFile, FileLowerState>()
+    files.forEach { fileStates[it] = FileLowerState() }
+
+    val segments = mutableListOf<Pair<Boolean, MutableList<NamedCompilerPhase<NativeGenerationState, IrFile, IrFile>>>>()
+    for (lowering in lowerings) {
+        val eligible = ParallelLowering.isEligible(lowering.name)
+        if (segments.isEmpty() || segments.last().first != eligible) {
+            segments.add(eligible to mutableListOf())
+        }
+        segments.last().second.add(lowering)
+    }
+
+    val executor = Executors.newFixedThreadPool(ParallelLowering.threads)
+    try {
+        for ([eligible, passes] in segments) {
+            if (!eligible) {
+                for (file in files) {
+                    context.fileLowerState = fileStates.getValue(file)
+                    passes.fold(file) { loweredFile, lowering -> runPhase(lowering, loweredFile) }
+                }
+                continue
+            }
+            val failure = AtomicReference<Throwable?>(null)
+            val tasks = files.map { file ->
+                Callable {
+                    try {
+                        // PhaserState is mutated by every NamedCompilerPhase.invoke (alreadyDone, phaseCount),
+                        // so each worker gets its own copy.
+                        val engine = PhaseEngine(phaseConfig, phaserState.copyOf(), context)
+                        context.fileLowerState = fileStates.getValue(file)
+                        passes.fold(file) { loweredFile, lowering -> engine.runPhase(lowering, loweredFile) }
+                    } catch (t: Throwable) {
+                        failure.compareAndSet(null, t)
+                    }
+                    Unit
+                }
+            }
+            executor.invokeAll(tasks)
+            failure.get()?.let { throw it }
+        }
+    } finally {
+        executor.shutdownNow()
     }
 }
 

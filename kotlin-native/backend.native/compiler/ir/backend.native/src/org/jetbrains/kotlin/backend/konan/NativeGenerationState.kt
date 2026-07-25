@@ -74,7 +74,13 @@ internal class NativeGenerationState(
     val trivialGetters = mutableListOf<SerializedTrivialGetter>()
     var coroutinesLivenessAnalysisPhasePerformed = false
 
-    lateinit var fileLowerState: FileLowerState
+    // Thread-local: `runLowerings` may lower several files concurrently, each with its own name counters.
+    private val fileLowerStateHolder = ThreadLocal<FileLowerState>()
+    var fileLowerState: FileLowerState
+        get() = fileLowerStateHolder.get() ?: error("fileLowerState has not been initialized on this thread")
+        set(value) {
+            fileLowerStateHolder.set(value)
+        }
 
     val producedLlvmModuleContainsStdlib get() = llvmModuleSpecification.containsModule(context.stdlibModule)
 
