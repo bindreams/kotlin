@@ -14,6 +14,7 @@ import org.jetbrains.kotlin.ir.types.IrStarProjection
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.IrTypeArgument
 import org.jetbrains.kotlin.ir.types.IrTypeProjection
+import org.jetbrains.kotlin.ir.types.SimpleTypeNullability
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.impl.IrSimpleTypeImpl
 import org.jetbrains.kotlin.ir.types.impl.IrStarProjectionImpl
@@ -38,7 +39,21 @@ fun IrType.eraseTypeParameters(): IrType = when (this) {
                 assert(arguments.isEmpty()) { "Script can't be generic: " + owner.render() }
                 IrSimpleTypeImpl(classifier, nullability, emptyList(), annotations)
             }
-            is IrClass -> IrSimpleTypeImpl(classifier, nullability, arguments.map { it.eraseTypeParameters() }, annotations)
+            is IrClass -> {
+                var erasedArguments: MutableList<IrTypeArgument>? = null
+                for (index in arguments.indices) {
+                    val argument = arguments[index]
+                    val erasedArgument = argument.eraseTypeParameters()
+                    if (erasedArgument !== argument) {
+                        (erasedArguments ?: ArrayList(arguments).also { erasedArguments = it })[index] = erasedArgument
+                    }
+                }
+                // Nothing to erase: reuse this type instead of rebuilding an equal one. Only safe when the rebuild
+                // would not have normalized the nullability (IrSimpleTypeImpl maps NOT_SPECIFIED to
+                // DEFINITELY_NOT_NULL for non-type-parameter classifiers).
+                if (erasedArguments == null && nullability != SimpleTypeNullability.NOT_SPECIFIED) this
+                else IrSimpleTypeImpl(classifier, nullability, erasedArguments ?: arguments, annotations)
+            }
             is IrTypeParameter -> owner.erasedType(isNullable())
             else -> error("Unknown IrSimpleType classifier kind: $owner")
         }

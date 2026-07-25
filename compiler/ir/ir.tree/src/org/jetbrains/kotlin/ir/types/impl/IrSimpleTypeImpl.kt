@@ -94,6 +94,8 @@ fun IrSimpleTypeImpl(
     annotations: List<IrAnnotation>,
     originalKotlinType: KotlinType? = null,
 ): IrSimpleType {
+    // Callers may depend on this normalization to decide whether rebuilding a type is observable — see
+    // `IrType.eraseTypeParameters` (IrTypeErasureUtils.kt), whose reuse-the-receiver fast path is gated on it.
     val realNullability = if (classifier !is IrTypeParameterSymbol && nullability == SimpleTypeNullability.NOT_SPECIFIED)
         SimpleTypeNullability.DEFINITELY_NOT_NULL
     else
