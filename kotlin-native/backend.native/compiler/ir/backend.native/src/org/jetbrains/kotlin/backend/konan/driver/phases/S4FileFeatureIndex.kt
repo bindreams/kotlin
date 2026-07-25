@@ -9,6 +9,8 @@ import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
+import org.jetbrains.kotlin.ir.util.isKSuspendFunction
+import org.jetbrains.kotlin.ir.util.isSuspendFunction
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import java.io.File
@@ -47,7 +49,7 @@ internal object S4 {
     fun featureNames(bits: Int): String {
         val names = listOf("TAILREC", "ENUM_DECL", "ENUM_USE", "DATA_CLASS", "INNER_CLASS", "DELEGATED_PROPERTY",
                 "TRY_FINALLY", "SUSPEND", "VARARG", "STRING_CONCAT", "LOCAL_DECL", "TYPEALIAS", "EXPRESSION_BODY",
-                "OBJECT", "INLINED_BLOCK", "LOOP", "FUNCTION_REF", "PROPERTY_REF")
+                "OBJECT", "INLINED_BLOCK", "LOOP", "FUNCTION_REF", "PROPERTY_REF", "FUN_OR_SUSPEND_CLASS")
         return names.filterIndexed { i, _ -> (bits shr i) and 1 == 1 }.joinToString(",")
     }
 
@@ -70,6 +72,15 @@ internal object S4 {
     const val LOOP = 1 shl 15
     const val FUNCTION_REF = 1 shl 16
     const val PROPERTY_REF = 1 shl 17
+
+    /**
+     * A `fun` interface or a `SuspendFunction`/`KSuspendFunction` subclass. `FunctionReference` snapshots
+     * `declarationsAtFunctionReferenceLowering` on exactly these classes
+     * (`AbstractFunctionReferenceLowering.visitClass`) and `AddFunctionSupertypeToSuspendFunctionLowering`
+     * reads it later — a *side effect* the pass's name does not advertise, and one that has nothing to do
+     * with function-reference nodes. Skipping the pass on a file with such a class crashes the backend.
+     */
+    const val FUN_OR_SUSPEND_CLASS = 1 shl 18
 
     /**
      * The gates that need no index maintenance: on the Ktor world every one of them showed **zero** stale
@@ -111,17 +122,27 @@ internal object S4 {
             "ObjectClasses" to OBJECT,
             "SpecialObjCValidation" to INLINED_BLOCK,
             "ForLoops" to LOOP,
-            "FunctionReference" to FUNCTION_REF,
+            "FunctionReference" to (FUNCTION_REF or FUN_OR_SUSPEND_CLASS),
             "PropertyReference" to PROPERTY_REF,
             // Names are invented for local classes, local objects and callable references.
             "InventNamesForLocalClasses" to (LOCAL_DECL or OBJECT or FUNCTION_REF or PROPERTY_REF),
             "InventNamesForLocalFunctions" to LOCAL_DECL,
     )
 
-    /** `KONAN_S4_GATES=all` measures every gate (needs the produced-feature table); `safe` is the default. */
-    val gated: Map<String, Int> =
-            if (System.getenv("KONAN_S4_GATES")?.lowercase() == "all") ALL_GATES
-            else ALL_GATES.filterKeys { it in GATES_SAFE }
+    /**
+     * `KONAN_S4_GATES` selects the gate set: `all` (every gate; needs the produced-feature table),
+     * unset/`safe` (the maintenance-free subset), or an explicit comma-separated list of phase names —
+     * used to bisect which gate is responsible when a workload miscompiles.
+     */
+    val gated: Map<String, Int> = System.getenv("KONAN_S4_GATES").let { spec ->
+        when (spec?.lowercase()) {
+            "all" -> ALL_GATES
+            null, "", "safe" -> ALL_GATES.filterKeys { it in GATES_SAFE }
+            else -> spec.split(',').map { it.trim() }.toSet().let { names ->
+                ALL_GATES.filterKeys { it in names }
+            }
+        }
+    }
 
     /**
      * Which feature bits a pass can introduce into a file it runs on. The index is OR-ed with this after
@@ -183,6 +204,8 @@ internal object S4 {
                     if (element.isData) features = features or DATA_CLASS
                     if (element.isInner) features = features or INNER_CLASS
                     if (inBody) features = features or LOCAL_DECL
+                    if (element.isFun || element.symbol.isSuspendFunction() || element.symbol.isKSuspendFunction())
+                        features = features or FUN_OR_SUSPEND_CLASS
                 }
                 is IrTypeAlias -> features = features or TYPEALIAS
                 is IrExpressionBody -> features = features or EXPRESSION_BODY
