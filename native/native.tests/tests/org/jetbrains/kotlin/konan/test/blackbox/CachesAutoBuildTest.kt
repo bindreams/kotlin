@@ -98,6 +98,32 @@ class CachesAutoBuildTest : AbstractNativeSimpleTest() {
         assertTrue(main2.exists())
     }
 
+    @Test
+    @TestMetadata("simple")
+    fun testStaleAutoCacheFromAnotherCompilerIsRebuilt() {
+        val rootDir = ForTestCompileRuntime.transformTestDataPath("$TEST_SUITE_PATH/simple")
+        val lib = compileToLibrary(rootDir.resolve("lib"), buildDir)
+        compileToExecutable(rootDir.resolve("main"), autoCacheFrom = buildDir, emptyList(), emptyList(), lib)
+
+        // `-Xauto-cache-dir` puts the cache outside the distribution, so nothing about its location ties it to the
+        // compiler that produced it: only the recorded fingerprint can. Fake a cache left by a previous compiler.
+        val cacheDir = autoCacheDir.resolve(cacheFlavor).resolve("lib")
+        val metadataFiles = cacheDir.walkTopDown().filter { it.name == "metadata.properties" }.toList()
+        assertTrue(metadataFiles.isNotEmpty()) { "no cache metadata under $cacheDir" }
+        val staleMarkers = metadataFiles.map { metadata ->
+            metadata.writeText(metadata.readText().replace(Regex("(?m)^compilerFingerprint=.*$"), "compilerFingerprint=stale"))
+            metadata.parentFile.resolve("built-by-the-previous-compiler.txt").apply { writeText("") }
+        }
+
+        val main = compileToExecutable(rootDir.resolve("main"), autoCacheFrom = buildDir, emptyList(), emptyList(), lib)
+
+        assertTrue(main.exists())
+        staleMarkers.forEach { assertFalse(it.exists()) { "stale cache directory ${it.parentFile} was reused" } }
+        metadataFiles.forEach {
+            assertFalse(it.readText().contains("compilerFingerprint=stale")) { "$it was not rewritten by a rebuild" }
+        }
+    }
+
     private fun compileToExecutable(
         sourcesDir: File,
         autoCacheFrom: File,

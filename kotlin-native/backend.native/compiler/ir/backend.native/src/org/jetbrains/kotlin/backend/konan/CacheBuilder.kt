@@ -150,6 +150,35 @@ class CacheBuilder(
         }
     }
 
+    // An auto-built cache is looked up at a directory keyed by the content of the library and of its transitive
+    // dependencies (CachedLibraries.computeLibraryCacheDirectory), so the path alone invalidates it on any content
+    // change. The path does not encode the producing compiler. That is safe while the auto-cache root is the
+    // distribution's own cache directory (a different compiler is a different distribution), but `-Xauto-cache-dir`
+    // moves the root out of the distribution, where the binaries produced by a previous compiler would otherwise be
+    // reused silently — the same hazard the IC caches are protected from below. Validate exactly what the path does
+    // not encode: the compiler fingerprint. Returns a human-readable reason, or null if the cache is usable.
+    private fun staleAutoCacheReason(cache: CachedLibraries.Cache): String? {
+        val metadata = when (cache) {
+            is CachedLibraries.Cache.Monolithic -> cache.getMetadataOrNull()
+            is CachedLibraries.Cache.PerFile -> {
+                // All files of a per-file cache are produced by the same compiler, so any file's metadata answers for
+                // the whole cache. An empty cache directory has nothing to invalidate.
+                val anyCachedFile = Path(cache.path).listDirectoryEntries().firstOrNull()?.name ?: return null
+                cache.getMetadataOrNull(anyCachedFile)
+            }
+        }
+        return when {
+            metadata == null -> "has no metadata (it was produced by a compiler older than 2.2.20)"
+            metadata.compilerFingerprint != currentCompilerFingerprint -> "was produced by a different compiler version"
+            else -> null
+        }
+    }
+
+    // Distribution caches (stdlib, platform libs) live inside the distribution, so they are already compiler-bound;
+    // only the auto-cached external libraries can outlive the compiler that produced them.
+    private val KotlinLibrary.hasCompilerBoundCacheLocation: Boolean
+        get() = isImplicitlyLoadedFromKotlinNativeDistribution || isNativeStdlib
+
     @OptIn(ExperimentalPathApi::class)
     fun build() {
         val externalLibrariesToCache = mutableListOf<KotlinLibrary>()
@@ -162,7 +191,17 @@ class CacheBuilder(
                 return@forEach
             }
             val isSubjectOfIC = library.isSubjectOfIC
-            val cache = config.cachedLibraries.getLibraryCache(library, allowIncomplete = isSubjectOfIC)
+            val cache = config.cachedLibraries.getLibraryCache(library, allowIncomplete = isSubjectOfIC)?.let { found ->
+                val staleReason = if (!isSubjectOfIC && library.isExternal && !library.hasCompilerBoundCacheLocation)
+                    staleAutoCacheReason(found)
+                else null
+                if (staleReason == null) found else {
+                    configuration.reportLog("Auto-built cache for ${library.path} $staleReason; rebuilding it")
+                    // The sibling `.lock` file stays: lock files are intentionally never deleted (see buildUnderFileLock).
+                    Path(found.rootDirectory).deleteRecursively()
+                    null
+                }
+            }
             cache?.let {
                 caches[library] = it
                 cacheRootDirectories[library] = it.rootDirectory
